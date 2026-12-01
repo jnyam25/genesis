@@ -325,24 +325,24 @@ Negative volumes are only recorded once the count check passes, like `barcode.ts
 
 ### 4b. Robotic arm sequencer (CAP)
 
-The station node drives the Hiwonder xArm (6 bus servos with the gripper) and runs **one command at a time**; the PLC decides the order and what each result means. This is [`arm-sequencer.ts`](../../twin/src/plc/arm-sequencer.ts).
+The station node runs on the Hiwonder MaxArm's ESP32 (3 HTS-35H bus servos and a suction nozzle) and runs **one command at a time**; the PLC decides the order and what each result means. This is [`arm-sequencer.ts`](../../twin/src/plc/arm-sequencer.ts).
 
 | Command (`Station.ArmCmd`) | What the arm does |
 | --- | --- |
-| 1 HOME | Move to the home pose, gripper open |
-| 2 PICK_LID | Lift a lid from the lid magazine and hold it (checks the gripper actually closed on a lid) |
-| 3 PLACE_LID | Place the held lid on the container at CAP, release, return home. The press cylinder seats it |
+| 1 HOME | Move to the home pose. The pump is left as it is |
+| 2 PICK_LID | Suck the top lid from the magazine and return home with the pump on. The nozzle has no vacuum sensor, so a miss still comes back OK |
+| 3 PLACE_LID | Set the lid on the container at CAP, release suction, return home. The press cylinder seats it |
 
 | Result (`Station.ArmResult`) | Meaning |
 | --- | --- |
 | 1 OK | Finished |
-| 2 NO_LID | The gripper closed on nothing (magazine empty or misaligned); the node opened the gripper and went home |
-| 3 LID_LOST | The lid was lost between pick and place; the node went home |
-| 4 SERVO_ERROR | A servo didn't answer or didn't reach its pose |
-| 5 ABORTED | `RunPermit` dropped mid-move; the node stopped where it was (not homed) |
+| 2 NO_LID | Pick found nothing. The MaxArm firmware does not return this; the code stays so a vacuum switch can be added later |
+| 3 LID_LOST | The lid was lost between pick and place. The MaxArm firmware does not return this |
+| 4 SERVO_ERROR | A joint servo didn't answer or didn't reach its pose |
+| 5 ABORTED | `RunPermit` dropped mid-move; the joints stopped and the valve opened (not homed, pump off) |
 | 6 REFUSED | The node couldn't start: no permit, poses not taught, servo bus down |
 
-`Station.ArmStatus` (written by the node): bit0 HOMED, bit1 BUSY, bit2 LID_HELD.
+`Station.ArmStatus` (written by the node): bit0 HOMED, bit1 BUSY, bit2 LID_HELD (pump commanded on).
 
 **Issuing a command.** `ArmSeq := (ArmSeq MOD 65535) + 1`; write `ArmCmd := cmd` and `ArmCmdSeq := ArmSeq`; remember `ArmPending`, `ArmPendingCmd` and `ArmPendingTarget` (the container id for PLACE_LID, else 0). The node starts a command when `ArmCmdSeq ≠ ArmDoneSeq` and writes `ArmResult`, then `ArmDoneSeq := ArmCmdSeq` last. Don't retain `MB_Station` or `ArmSeq`: after a power cycle both start at 0, so the first new sequence number (1) differs from `ArmDoneSeq` (0).
 

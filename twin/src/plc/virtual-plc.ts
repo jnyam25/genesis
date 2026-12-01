@@ -11,7 +11,7 @@
  * requests and report back through the register map:
  *   LABEL  Station.LabelRequest/Done            (scanner node, only when a LABEL station is configured)
  *   SCAN   Scan.Request → raw text → Scan.Done  (scanner node; the PLC validates the barcode)
- *   CAP    Station.ArmCmd/Seq → Result/DoneSeq  (station node on the xArm; see arm-sequencer.ts)
+ *   CAP    Station.ArmCmd/Seq → Result/DoneSeq  (station node on the MaxArm; see arm-sequencer.ts)
  *   QC     Station.SortRequest → SortHeightMm   (station node; the PLC classifies the bottle)
  * The PLC also watches the node heartbeats and fault bits, and latches a fault
  * (stopping the line) when a node goes offline or fails.
@@ -131,7 +131,7 @@ function wireSeq(seq: number): number {
 export interface ExternalNodes {
   /** ESP32 #1 (barcode scanner; label applicator only when a LABEL station is configured) is real. */
   scanner?: boolean;
-  /** ESP32 #2 (xArm robotic arm + sort sensor) is real. */
+  /** ESP32 #2 (MaxArm + sort sensor) is real. */
   station?: boolean;
 }
 

@@ -1631,7 +1631,7 @@
             "changed": true,
             "interval": 60
           },
-          "description": "Robotic arm command: 0 none, 1 HOME, 2 PICK_LID (lift the top lid from the magazine), 3 PLACE_LID (place the held lid on the container at CAP, release, return HOME). The lid-press cylinder seats the lid. Written before ArmCmdSeq."
+          "description": "MaxArm command: 0 none, 1 HOME, 2 PICK_LID (suction the top lid from the magazine), 3 PLACE_LID (set the lid on the container at CAP, release suction, return HOME). The lid-press cylinder seats the lid. Written before ArmCmdSeq."
         },
         "t_Station_ArmCmdSeq": {
           "id": "t_Station_ArmCmdSeq",
@@ -1673,7 +1673,7 @@
             "changed": true,
             "interval": 60
           },
-          "description": "1 OK, 2 NO_LID (gripper closed on nothing), 3 LID_LOST, 4 SERVO_ERROR, 5 ABORTED (RunPermit dropped mid-move), 6 REFUSED (not homed / unknown command). The PLC decides retries and faults."
+          "description": "1 OK, 2 NO_LID (pick found nothing; the MaxArm has no vacuum sensor and does not return this), 3 LID_LOST (not returned by the MaxArm), 4 SERVO_ERROR, 5 ABORTED (permit lost: joints stopped, nozzle released), 6 REFUSED (not homed / unknown command). The PLC decides retries and faults."
         },
         "t_Station_ArmStatus": {
           "id": "t_Station_ArmStatus",
@@ -1687,7 +1687,7 @@
             "changed": true,
             "interval": 60
           },
-          "description": "bit0 HOMED, bit1 BUSY, bit2 LID_HELD. Kept current by the station node."
+          "description": "bit0 HOMED, bit1 BUSY, bit2 LID_HELD (MaxArm: suction pump commanded on, not a measured grip). Kept current by the station node."
         },
         "t_Station_SortRequest": {
           "id": "t_Station_SortRequest",

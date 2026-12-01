@@ -47,7 +47,7 @@ plc/
 
    The controller graphic already has the three fitted plug-ins, nearest the controller first: slot 1 **2080-IF2**, slot 2 **2080-OF2**, slot 3 **2080-IF2**. Leave that order. Slot 2 is the valve module. Slot 3 is a second input module; nothing reads `_IO_P3_AI_00` or `_IO_P3_AI_01`. Neither IF2 is read.
 
-   Extra digital points use expansion modules. Add a **2085-IQ16** as expansion module 1 and a **2085-OB16** as expansion module 2 when those modules are on the controller. One 2085 module is inputs or outputs, so both are required. The ladder addresses the first as `_IO_X1_` and the second as `_IO_X2_`. After CCW creates them, confirm those names. If the prefix is different, change the contacts to match. Those two catalogs are not readable on the controller in front of you, so leave the expansion slots empty until they are. Belt speed stays one of the two PWM outputs or the drive's own knob unless you add a second analog channel.
+   This controller has no expansion I/O. Leave all four expansion slots empty. Do not add a 2085-IQ16 or a 2085-OB16. The extra digital points in the ladder are software stand-ins (`X1_DI_00`–`X1_DI_09` and `X2_DO_00`–`X2_DO_09`), not terminals on this rack. Belt speed stays one of the two PWM outputs or the drive's own knob.
 
 To move the project to another PC, copy `genesis.ccwsln` and the whole `Controller` folder, or use **File → Export** to produce a `.ccwarc` and **File → Import Project** on the other machine.
 
@@ -65,7 +65,7 @@ In the Project Organizer, open the controller. These pages match the open projec
 | Data Log | No data sets | Leave empty. |
 | Recipe | No recipes | Leave empty. |
 | Plug-in Modules | Slot 1 **2080-IF2**, slot 2 **2080-OF2**, slot 3 **2080-IF2** | Leave that order. Plug-in slots take 2080-series modules only. |
-| Expansion Modules | All four slots available | Leave empty until a 2085-IQ16 and a 2085-OB16 are on the controller. |
+| Expansion Modules | All four slots available | Leave empty. This rack has no 2085 modules. |
 
 Controller password: set one, so a download or upload needs it.
 
@@ -202,7 +202,7 @@ Embedded inputs:
 | DI 12 | `I_QC_Present` | Can at the height sensor. |
 | DI 13 | `I_Gate_Present` | Can at the fill-reject pusher. |
 
-Expansion inputs, **2085-IQ16**, module 1. Until that module is on the controller graphic, `Prog1` reads stand-ins `X1_DI_00` through `X1_DI_09`. After CCW creates the module points, change those contacts to `_IO_X1_DI_00` through `_IO_X1_DI_09` and delete the stand-ins. Sort present is wired here.
+Extra inputs. This rack has no 2085-IQ16, so these points are not wired. `Prog1` reads stand-ins `X1_DI_00` through `X1_DI_09`. Leave those names. Do not create `_IO_X1_` points.
 
 | Point | Variable | On means |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ Embedded outputs. These 10 are the whole base unit.
 | DO 8 | `O_Stack_Green` | Running. |
 | DO 9 | `O_Stack_Red` | E-Stop or latched fault. |
 
-Expansion outputs, **2085-OB16**, module 2. Until that module is on the controller graphic, `Prog1` writes stand-ins `X2_DO_00` through `X2_DO_09`. After CCW creates the module points, change those coils to `_IO_X2_DO_00` through `_IO_X2_DO_09` and delete the stand-ins. A stopper output on means retracted (release). Off means the stopper is holding the can. One-bottle mode can leave the stopper rungs unused.
+Extra outputs. This rack has no 2085-OB16, so these coils are not wired. `Prog1` writes stand-ins `X2_DO_00` through `X2_DO_09`. Leave those names. Do not create `_IO_X2_` points. A stopper output on means retracted (release). Off means the stopper is holding the can. One-bottle mode can leave the stopper rungs unused.
 
 | Point | Variable | On means |
 | --- | --- | --- |
@@ -255,11 +255,11 @@ Analog. CCW creates the plug-in points. Do not add user variables with those nam
 | 2 | 2080-OF2 | `_IO_P2_AO_00`, `_IO_P2_AO_01` | Valve angles. `S05_Stations` writes `TankValveOpeningPct` × `AoFullScale` / 100 while that tank is dispensing, otherwise 0. |
 | 3 | 2080-IF2 | `_IO_P3_AI_00`, `_IO_P3_AI_01` | Not read. Leave them until a transmitter is wired. |
 
-The two digital shutoffs stay on `_IO_EM_DO_02` and `_IO_EM_DO_03`. The expansion stand-ins `X1_DI_00` through `X1_DI_09` and `X2_DO_00` through `X2_DO_09` stay too. Those points are the 2085 modules, which are not on this controller.
+The two digital shutoffs stay on `_IO_EM_DO_02` and `_IO_EM_DO_03`. The stand-ins `X1_DI_00` through `X1_DI_09` and `X2_DO_00` through `X2_DO_09` stay too. They are variables only. Nothing on this controller drives them.
 
 `AoFullScale` is already in [`variables.csv`](variables.csv), initial 0. When the slot-2 OF2 **Configuration** page shows the count for 100%, set `AoFullScale` to that count. Do not guess it. Until then both valve channels stay 0. `SimInputs` and a stopped line still force both angles to 0. `Prog1` still writes 0 earlier in the scan; `S05_Stations` overwrites it.
 
-Hardwired START and JOG, if you are not using a touch panel, need two inputs on the 2085-IQ16. The base unit has no spare inputs. LOCAL START and JOG are ignored in REMOTE. Remote jog runs the belt for 0.5 s; local jog runs it only while the button is held.
+Hardwired START and JOG have no spare inputs on this rack. The 14 embedded inputs are already assigned, and there is no expansion input module. Use the touch panel for START and JOG. LOCAL START and JOG are ignored in REMOTE. Remote jog runs the belt for 0.5 s; local jog runs it only while the button is held.
 
 ## 9. Build
 

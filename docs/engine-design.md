@@ -164,7 +164,7 @@ Implemented once in `safety.ts` (`LineSafety` state machine plus the pure `autho
 
 ## 6b. Station drivers and station faults
 
-**Decision: the PLC decides, the field nodes execute.** The ESP32 scanner node (barcode scanner) and station node (Hiwonder xArm robotic arm + sort sensor) never make a line decision. The conveyor has no label applicator. They act on a PLC request, report a result through the register map, and set fault bits. Everything that decides a container's fate stays in the PLC, where it is deterministic and visible to the PLC programmer.
+**Decision: the PLC decides, the field nodes execute.** The ESP32 scanner node (barcode scanner) and station node (Hiwonder MaxArm + sort sensor) never make a line decision. The conveyor has no label applicator. They act on a PLC request, report a result through the register map, and set fault bits. Everything that decides a container's fate stays in the PLC, where it is deterministic and visible to the PLC programmer.
 
 **Station drivers.** In the plain Node twin, LABEL, SCAN, CAP and QC complete on the core's own timers (`stationTimesSec`). The virtual PLC attaches a `StationDriver` to the core (`core.driver`), and those four stations then finish only when the driver reports back, exactly as on the real PLC:
 

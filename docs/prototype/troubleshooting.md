@@ -201,13 +201,13 @@ Shared console commands: `help`, `show`, `set <key> <value>`, `reboot`. This nod
 
 Firmware: `firmware/station-node`. Console: 115200 baud. Boot should print `Genesis station node, register map v4` and either `Poses taught` or `NOT TAUGHT`.
 
-Extra commands: `status`, `teach on`, `teach off`, `poses`, `height`, `grip open`, `grip close`, and the pose moves described in [esp32.md](esp32.md).
+Extra commands: `status`, `teach on`, `teach off`, `poses`, `height`, `suction on`, `suction off`, and the pose moves described in [esp32.md](esp32.md).
 
 | Symptom | Fix |
 | --- | --- |
-| `NOT TAUGHT` or fault 3 as soon as you try to start | Teach `home`, `mag_above`, `mag_pick`, `cap_above`, `cap_place`, and `cap_press`, plus `grip_open` and `grip_close` (closed on nothing), then `teach off`. Teach is refused while `Station.RunPermit` is 1 |
+| `NOT TAUGHT` or fault 3 as soon as you try to start | Teach `home`, `mag_above`, `mag_pick`, `cap_above` and `cap_place`, then `teach off`. Teach is refused while `Station.RunPermit` is 1 |
 | Arm never moves and there is no fault | The PLC sends arm commands only while the line is running. `status` should show `ArmCmdSeq` changing. `ArmResult` 6 means the node refused (not homed, or no permit); the PLC homes it on the next start |
-| `height` says `sensor not answering` | I²C wiring (`tof_sda` 21, `tof_scl` 22 by default) or 3.3 V to the VL53L1X. The PLC latches fault 6 |
+| `height` says `sensor not answering` | I²C wiring (`tof_sda` 26, `tof_scl` 22 by default) or 3.3 V to the VL53L1X. GPIO 21 is the air pump, so SDA cannot be 21. The PLC latches fault 6 |
 | Height is off by a fixed amount | `set tof_mount` to the sensor's height above the belt, in mm, then `reboot`. `height` prints distance and the bottle height |
 | Fault 8 | `Field.StationNodeHeartbeat` (register 412) stopped for 3 s. Same network checks as the scanner node |
 | Arm or applicator still moves after an E-Stop | Stop with a physical E-Stop and treat it as a safety fault. That supply is not going through the safety relay ([safety.md §2a](safety.md#2a-actuators-driven-by-the-esp32-nodes)) |
@@ -237,8 +237,8 @@ A station fault latches in `Sys.FaultCode` (the first one; the HMI event log lis
 | 1 `LABELER` | Scanner node set `Station.ScannerNodeFaults` bit 0 | Peel-mechanism jam, DM556Y alarm, or the motor supply is off because the safety relay is open. With the line stopped, `stroke` runs one applicator move. The default simulated line has no label station; this fault still applies when the applicator is fitted |
 | 2 `SCANNER` | Scanner node set bit 1: the barcode module is not answering | UART TX/RX crossed, scanner power, baud (`scan_baud`, default 9600), trigger mode (`scan_trig`). `scan` on the console reads once without the PLC |
 | 3 `ARM_SERVO` | Station node set `Station.StationNodeFaults` bit 0, or the arm reported `SERVO_ERROR` | `status`: a servo stopped answering, the servo supply is off, poses are not taught, or teach mode is still on (`teach off`) |
-| 4 `ARM_NO_LID` | `PICK_LID` closed on nothing three times | Magazine empty or misaligned. Refill with the line stopped. If it is not empty, re-teach `mag_pick` and `grip_close` (closed on nothing) |
-| 5 `ARM_LID_LOST` | The lid left the gripper between pick and place. That can is rejected | Grip, `move_ms`, or the path into `cap_above` |
+| 4 `ARM_NO_LID` | `PICK_LID` reported nothing three times | The MaxArm firmware does not return `NO_LID` (no vacuum sensor). If this fault appears, a different node image is answering. On this arm an empty magazine still reports OK — refill it with the line stopped and re-teach `mag_pick` if the cup misses |
+| 5 `ARM_LID_LOST` | A lid was reported lost between pick and place. That can is rejected | The MaxArm firmware does not return `LID_LOST`. A lid that falls off the cup is not detected; check `suck_ms` and that `mag_pick` puts the cup flat on the lid |
 | 6 `SORT_SENSOR` | The VL53L1X at QC is not answering | I²C wiring and 3.3 V. `height` on the station console |
 | 7 `SCANNER_NODE_OFFLINE` | Heartbeat register 411 frozen for 3 s | Power, Wi-Fi, PLC address, or the PLC's connection limit. `status` shows the link |
 | 8 `STATION_NODE_OFFLINE` | Heartbeat register 412 frozen for 3 s | Same checks as code 7, on the station node |
