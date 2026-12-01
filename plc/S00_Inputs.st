@@ -94,7 +94,7 @@ TON_Pres7(IN := _IO_EM_DI_13, PT := T#20ms);
 Pres[7] := TON_Pres7.Q;
 TON_Pres8(IN := X1_DI_00,     PT := T#20ms);
 Pres[8] := TON_Pres8.Q;
-(* _IO_X1_DI_00 once the 2085-IQ16 is fitted *)
+(* stand-in X1_DI_00; this rack has no 2085-IQ16 *)
 (* A sensor that reads 0 re-arms its station for the next arrival (core.ts sensorArmed). *)
 FOR k := 1 TO 8 DO
   IF NOT Pres[k] THEN StArmed[k] := TRUE;

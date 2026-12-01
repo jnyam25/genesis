@@ -29,7 +29,7 @@ EOR [3,0]
 
 (**)
 
-SOR  [0,9] (*S00expansion2085IQ16is_IO_X1_Sortgatesensor*) (**)  XIC  [1,0] (*X1_DI_00*) (**)  OTE  [2,0] (*SortPresent*) (**)
+SOR  [0,9] (*S00standinX1_DI_00isSortgatesensor_noexpansionmodule*) (**)  XIC  [1,0] (*X1_DI_00*) (**)  OTE  [2,0] (*SortPresent*) (**)
 EOR [3,0]
 
 

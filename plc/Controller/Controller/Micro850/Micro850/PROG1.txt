@@ -59,7 +59,7 @@ __GL __LG0008 ;
 __STEPPRAGMA
 0,9
 __ENDSTEPPRAGMA
-(*Label :*)(*S00expansion2085IQ16is_IO_X1_Sortgatesensor*)
+(*Label :*)(*S00standinX1_DI_00isSortgatesensor_noexpansionmodule*)
 __GL __LG0009 ;
 SORTPRESENT := X1_DI_00 ;
 

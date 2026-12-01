@@ -46,7 +46,7 @@ genesis/
     fuxa/                 # native FUXA install (npm run fuxa) and the generated SCADA project
   firmware/               # ESP32 firmware (PlatformIO)
     scanner-node/         # ESP32 #1: barcode scanner (label-applicator code stays unwired on this conveyor)
-    station-node/         # ESP32 #2: robotic capping arm + sort sensor
+    station-node/         # ESP32 #2: MaxArm suction capper + sort sensor
     lib/genesis_node/    # shared Modbus/register library; genesis_registers.h is generated
   plc/                    # Micro850 PLC program (Connected Components Workbench)
   twin/                   # twin engine, PLC bridge, virtual PLC, tests
@@ -137,7 +137,7 @@ Moving the project to another computer, or having install problems: see **[INSTA
 
 Start at **[docs/prototype/README.md](docs/prototype/README.md)**, and read **[docs/prototype/safety.md](docs/prototype/safety.md)** before powering hardware. In short:
 - the team's Allen-Bradley Micro850 PLC (2080-L50E-24QBB) supervises the line (belt, valves, diverters, E-Stop monitoring) with a touch panel or hardwired buttons for local control; it's programmed with the free CCW Standard Edition;
-- two ESP32 nodes on Wi-Fi execute PLC requests and report back: the scanner node reads the preprinted QR, and the station node runs the robotic capping arm (a Hiwonder xArm places the lid; a cylinder seats it) and measures the can height at the fill check. The line has two tanks, Sky Blue and Amber. The **PLC makes every decision**: it validates the barcode, sequences the arm, classifies the bottle type and latches a station fault when a node fails or goes offline ([docs/prototype/esp32.md](docs/prototype/esp32.md));
+- two ESP32 nodes on Wi-Fi execute PLC requests and report back: the scanner node reads the preprinted QR, and the station node runs the robotic capping arm (a Hiwonder MaxArm sucks the lid and places it; a cylinder seats it) and measures the can height at the fill check. The line has two tanks, Sky Blue and Amber. The **PLC makes every decision**: it validates the barcode, sequences the arm, classifies the bottle type and latches a station fault when a node fails or goes offline ([docs/prototype/esp32.md](docs/prototype/esp32.md));
 - the conveyor uses a DC motor speed controller, touch sensors detect a bottle at the dry stations, and an ONN-M4W wall-mounted stack light (red / yellow / green, with buzzer) shows line status;
 - a monitoring PC (or a Raspberry Pi) runs the bridge (`GENESIS_MODE=plc`), the HMI and the SCADA, [FUXA](https://github.com/frangoteam/FUXA) (open source, MIT). With the PLC powered, `npm run line` starts all three against `PLC_HOST` ([docs/prototype/scada.md](docs/prototype/scada.md)). Nothing in the stack needs a software subscription ([docs/prototype/bom.md §2a](docs/prototype/bom.md#2a-software-no-subscriptions)).
 

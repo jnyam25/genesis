@@ -1,5 +1,6 @@
-// ESP32 #2 station node: robotic arm (lifts a lid from the magazine and places
-// it on the container at CAP) + sort height sensor at QC.
+// ESP32 #2 station node, running on the MaxArm's own controller: suction arm
+// (lifts a lid from the magazine and places it on the container at CAP) +
+// sort height sensor at QC.
 //
 //   ARM   PLC writes Station.ArmCmd, then a new Station.ArmCmdSeq (≠ ArmDoneSeq).
 //         The node runs that one command (arm.h), writes Station.ArmResult, then
@@ -7,7 +8,7 @@
 //   SORT  Station.SortRequest = id (≠ SortDone) → measure the bottle height →
 //         Station.SortHeightMm, then Station.SortDone = id. The PLC classifies.
 // Fault bits (Station.StationNodeFaults), live while the cause lasts:
-//   bit0 arm: a servo stopped answering, poses not taught yet, or teach mode on
+//   bit0 arm: a joint servo stopped answering, poses not taught yet, or teach mode on
 //   bit1 sort sensor not answering
 
 #include <Arduino.h>
@@ -19,42 +20,48 @@
 
 #include "arm.h"
 #include "genesis_node.h"
+#include "nozzle.h"
 
 static node::Config config;
 static node::PlcLink plc;
 static node::Console console;
-static LxBus bus;
+static BusServo bus;
+static Nozzle nozzle;
 static Arm arm;
 static VL53L1X tof;
 
-static const char* UNTAUGHT = "500,500,500,500,500";
+static const char* UNTAUGHT = "500,500,500";
+/** Sentinel stored by the previous xArm firmware. Treat it as untaught. */
+static const char* UNTAUGHT_XARM = "500,500,500,500,500";
 static const uint32_t POLL_MS = 50;
 
 static std::vector<node::Setting> settings() {
   auto s = node::networkSettings("192.168.10.33");
   s.insert(s.end(), {
-      {"bus_rx", "16", "servo bus UART RX pin"},
-      {"bus_tx", "17", "servo bus UART TX pin"},
-      {"bus_txen", "-1", "bus buffer TX-enable pin (-1 = none)"},
-      {"bus_rxen", "-1", "bus buffer RX-enable pin (-1 = none)"},
-      {"bus_echo", "1", "1 = TX and RX share one wire (sent bytes echo back)"},
+      {"bus_rx", "35", "HTS-35H bus UART RX (MaxArm board)"},
+      {"bus_tx", "12", "HTS-35H bus UART TX (MaxArm board)"},
+      {"bus_txen", "14", "bus buffer TX-enable (MaxArm transmitEnablePin)"},
+      {"bus_rxen", "13", "bus buffer RX-enable (MaxArm receiveEnablePin)"},
+      {"bus_echo", "0", "1 = TX and RX share one wire (the MaxArm buffer does not echo)"},
       {"move_ms", "1000", "move time between poses (ms)"},
       {"approach_ms", "700", "move time for the last approach down (ms)"},
       {"slow_ms", "2500", "HOME move time from an unknown position (ms)"},
-      {"press_ms", "600", "press-down move time (ms)"},
-      {"grip_ms", "500", "gripper open/close time (ms)"},
+      {"suck_ms", "500", "pump-on dwell on the lid before lifting (ms)"},
+      {"release_ms", "1000", "valve-open time to drop the lid (ms)"},
       {"tolerance", "40", "allowed position error after a move (0-1000)"},
-      {"lid_margin", "30", "gripper stops this far short of grip_close on a lid"},
-      {"grip_open", "200", "gripper open position (teach: save grip_open)"},
-      {"grip_close", "650", "gripper closed on NOTHING (teach: save grip_close)"},
-      {"p_home", UNTAUGHT, "HOME pose, servos 2..6 (clear of belt and magazine)"},
+      {"pump_a", "21", "air pump M1, high to suck (SuctionNozzle.py)"},
+      {"pump_b", "19", "air pump M1 return, held low"},
+      {"valve_a", "18", "solenoid M2, high to release"},
+      {"valve_b", "5", "solenoid M2 return, held low"},
+      {"nozzle_pin", "15", "LFD-01M nozzle servo, PWM port 1"},
+      {"nozzle_us", "1500", "nozzle pulse (us). 1500 is centered; lids are round"},
+      {"p_home", UNTAUGHT, "HOME pose, servos 1,2,3 (clear of belt and magazine)"},
       {"p_mag_above", UNTAUGHT, "above the lid magazine"},
-      {"p_mag_pick", UNTAUGHT, "gripper around the top lid in the magazine"},
+      {"p_mag_pick", UNTAUGHT, "nozzle on the top lid in the magazine"},
       {"p_cap_above", UNTAUGHT, "above the container at CAP"},
       {"p_cap_place", UNTAUGHT, "lid resting on the container mouth"},
-      {"p_cap_press", UNTAUGHT, "a few mm lower: presses the lid on"},
-      {"tof_sda", "21", "VL53L1X SDA pin"},
-      {"tof_scl", "22", "VL53L1X SCL pin"},
+      {"tof_sda", "26", "VL53L1X SDA. GPIO 21 is the pump, so SDA cannot be 21"},
+      {"tof_scl", "22", "VL53L1X SCL, on the GPIO header"},
       {"tof_mount", "300", "sensor-to-belt distance (mm)"},
       {"tof_min", "30", "heights below this are 'no bottle' (mm)"},
   });
@@ -83,21 +90,19 @@ static void loadArmSettings() {
   posesTaught = true;
   for (uint8_t p = 0; p < uint8_t(Pose::COUNT); p++) {
     const String text = config.get(poseKey(Pose(p)).c_str());
-    if (text == UNTAUGHT || !parsePose(text, s.poses[p])) {
+    if (text == UNTAUGHT || text == UNTAUGHT_XARM || !parsePose(text, s.poses[p])) {
       posesTaught = false;
       parsePose(UNTAUGHT, s.poses[p]);
     }
   }
-  s.gripOpen = config.getInt("grip_open");
-  s.gripClose = config.getInt("grip_close");
   s.moveMs = config.getInt("move_ms");
   s.approachMs = config.getInt("approach_ms");
   s.slowMs = config.getInt("slow_ms");
-  s.pressMs = config.getInt("press_ms");
-  s.gripMs = config.getInt("grip_ms");
+  s.suckMs = config.getInt("suck_ms");
+  s.releaseMs = config.getInt("release_ms");
   s.tolerance = config.getInt("tolerance");
-  s.lidMargin = config.getInt("lid_margin");
   arm.settings() = s;
+  nozzle.setPulse(config.getInt("nozzle_us"));
 }
 
 // ---------------------------------------------------------------------------
@@ -254,11 +259,10 @@ static const char* HELP =
     "  status               link, arm, sensor and fault state\n"
     "  teach on|off         teach mode (line must be stopped; the PLC sees an arm fault meanwhile)\n"
     "  limp | hold          servos torque off (move by hand) / on\n"
-    "  pos                  print servo positions (1 = gripper, 2..6 = joints)\n"
-    "  save <pose>          store the current joints as a pose: home mag_above mag_pick cap_above cap_place cap_press\n"
-    "  save grip_open|grip_close   store the current gripper position\n"
+    "  pos                  print joint positions (servos 1, 2, 3)\n"
+    "  save <pose>          store the current joints: home mag_above mag_pick cap_above cap_place\n"
     "  goto <pose>          move to a taught pose (slowly)\n"
-    "  grip open|close\n"
+    "  suction on|off       run the pump, or open the valve to release\n"
     "  poses                list the taught poses\n"
     "  height               one sort sensor reading\n";
 
@@ -266,7 +270,7 @@ static bool command(const String& cmd, const String& args, Stream& out) {
   if (cmd == "status") {
     out.printf("wifi %s  plc %s %s  heartbeat %s  modbus errors %u  permit %u\n", WiFi.isConnected() ? WiFi.localIP().toString().c_str() : "down",
                plc.plcIp().toString().c_str(), plc.connected() ? "connected" : "disconnected", plc.plcAlive() ? "alive" : "stale", unsigned(plc.errors()), lastPermit);
-    out.printf("arm: homed %d busy %d lid %d  poses %s  servo bus %s  teach %s\n", arm.homed(), arm.busy(), arm.lidHeld(), posesTaught ? "taught" : "NOT TAUGHT",
+    out.printf("arm: homed %d busy %d suction %d  poses %s  servo bus %s  teach %s\n", arm.homed(), arm.busy(), arm.suctionOn(), posesTaught ? "taught" : "NOT TAUGHT",
                busOk ? "ok" : "FAULT", teachMode ? "ON" : "off");
     out.printf("sort sensor %s\n", tofOk ? "ok" : "FAULT");
     return true;
@@ -288,7 +292,7 @@ static bool command(const String& cmd, const String& args, Stream& out) {
     }
     return true;
   }
-  const bool teachCmd = cmd == "limp" || cmd == "hold" || cmd == "save" || cmd == "goto" || cmd == "grip";
+  const bool teachCmd = cmd == "limp" || cmd == "hold" || cmd == "save" || cmd == "goto" || cmd == "suction";
   if (teachCmd && !teachMode) {
     out.println("refused: `teach on` first");
     return true;
@@ -299,22 +303,20 @@ static bool command(const String& cmd, const String& args, Stream& out) {
     return true;
   }
   if (cmd == "pos") {
-    int16_t p[JOINTS + 1];
+    int16_t p[JOINTS];
     const bool ok = arm.readAll(p);
-    out.printf("gripper %d | joints %d,%d,%d,%d,%d%s\n", p[0], p[1], p[2], p[3], p[4], p[5], ok ? "" : "  (some servos did not answer)");
+    out.printf("joints %d,%d,%d%s\n", p[0], p[1], p[2], ok ? "" : "  (some servos did not answer)");
     return true;
   }
   if (cmd == "save") {
-    int16_t p[JOINTS + 1];
+    int16_t p[JOINTS];
     if (!arm.readAll(p)) {
       out.println("a servo did not answer — not saved");
       return true;
     }
     Pose pose;
-    if (args == "grip_open" || args == "grip_close") {
-      config.set(args, String(p[0]));
-    } else if (poseFromName(args, pose)) {
-      config.set(poseKey(pose), String(p[1]) + "," + p[2] + "," + p[3] + "," + p[4] + "," + p[5]);
+    if (poseFromName(args, pose)) {
+      config.set(poseKey(pose), String(p[0]) + "," + p[1] + "," + p[2]);
     } else {
       out.println("unknown pose");
       return true;
@@ -334,13 +336,18 @@ static bool command(const String& cmd, const String& args, Stream& out) {
     out.println("moving");
     return true;
   }
-  if (cmd == "grip") {
-    arm.grip(args == "close");
+  if (cmd == "suction") {
+    if (args != "on" && args != "off") {
+      out.println("suction on|off");
+      return true;
+    }
+    arm.suction(args == "on");
+    out.println(args == "on" ? "pump on" : "valve open, then off");
     return true;
   }
   if (cmd == "poses") {
     for (uint8_t p = 0; p < uint8_t(Pose::COUNT); p++) out.printf("  %-10s %s\n", poseName(Pose(p)), config.get(poseKey(Pose(p)).c_str()).c_str());
-    out.printf("  grip open %s  closed (empty) %s\n", config.get("grip_open").c_str(), config.get("grip_close").c_str());
+    out.printf("  nozzle %s us\n", config.get("nozzle_us").c_str());
     return true;
   }
   if (cmd == "height") {
@@ -360,7 +367,8 @@ void setup() {
   config.begin("station", settings());
 
   bus.begin(Serial2, config.getInt("bus_rx"), config.getInt("bus_tx"), config.getInt("bus_txen"), config.getInt("bus_rxen"), config.getInt("bus_echo") == 1);
-  arm.begin(&bus, ArmSettings());
+  nozzle.begin(config.getInt("pump_a"), config.getInt("pump_b"), config.getInt("valve_a"), config.getInt("valve_b"), config.getInt("nozzle_pin"), config.getInt("nozzle_us"));
+  arm.begin(&bus, &nozzle, ArmSettings());
   loadArmSettings();
 
   tofMount = config.getInt("tof_mount");
@@ -380,6 +388,7 @@ void loop() {
   node::watchdogFeed();
   console.loop();
   plc.loop();
+  arm.poll();
   stepTof();
   if (millis() - lastPoll >= POLL_MS) {
     lastPoll = millis();

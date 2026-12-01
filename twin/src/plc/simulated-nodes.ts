@@ -86,7 +86,7 @@ export class SimulatedScannerNode {
   }
 }
 
-/** ESP32 #2 on the xArm: executes arm commands and measures bottle height at the sort sensor. */
+/** ESP32 #2 on the MaxArm: executes arm commands and measures bottle height at the sort sensor. */
 export class SimulatedStationNode {
   private heartbeat = 0;
   private homed = false;
@@ -126,8 +126,10 @@ export class SimulatedStationNode {
     }
     if (!this.running) return;
     if (r[STATION.RUN_PERMIT] !== 1) {
-      // Stop where it is; the position is no longer trusted until the next HOME.
+      // Joints stop and the nozzle releases, matching the station firmware.
+      // The position is no longer trusted until the next HOME.
       this.homed = false;
+      this.lidHeld = false;
       this.finish(r, this.running.seq, ARM_RESULT.ABORTED);
       return;
     }

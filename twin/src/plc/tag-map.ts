@@ -304,11 +304,11 @@ export const STATION_BLOCK = { start: 420, length: 13 };
 /** Station.ArmCmd values. */
 export const ARM_CMD = {
   NONE: 0,
-  /** Move to the taught HOME pose (clear of the belt), keeping whatever is in the gripper. */
+  /** Move to the taught HOME pose (clear of the belt). The MaxArm leaves the suction pump as it is. */
   HOME: 1,
-  /** Pick the top lid from the lid magazine and return to HOME holding it. */
+  /** Suck the top lid from the magazine and return to HOME with the pump on. */
   PICK_LID: 2,
-  /** Place the held lid on the container at CAP, press it down to seat it, release, return to HOME. */
+  /** Place the held lid on the container at CAP, release the suction, return to HOME. The lid-press cylinder seats the lid. */
   PLACE_LID: 3,
 } as const;
 
@@ -316,13 +316,13 @@ export const ARM_CMD = {
 export const ARM_RESULT = {
   NONE: 0,
   OK: 1,
-  /** PICK_LID: the gripper closed on nothing. */
+  /** PICK_LID found nothing. The MaxArm nozzle has no vacuum sensor, so its firmware does not return this. */
   NO_LID: 2,
-  /** PLACE_LID: the lid was lost before it reached the container. */
+  /** PLACE_LID: the lid was lost before it reached the container. The MaxArm firmware does not return this. */
   LID_LOST: 3,
   /** A servo did not answer, reported an error, or missed its position. */
   SERVO_ERROR: 4,
-  /** RunPermit dropped (or the PLC heartbeat stopped) during the move; the arm stopped where it was. */
+  /** RunPermit dropped (or the PLC heartbeat stopped) during the move. Joints stop and the MaxArm nozzle releases. */
   ABORTED: 5,
   /** Not executed: arm not homed (only HOME allowed), unknown command, or no RunPermit. */
   REFUSED: 6,
@@ -334,7 +334,7 @@ export const ARM_STATUS_BITS = {
   HOMED: 0,
   /** A command is executing. */
   BUSY: 1,
-  /** The gripper holds a lid. */
+  /** Suction pump is commanded on. On the MaxArm this is not a measured grip. */
   LID_HELD: 2,
 } as const;
 
@@ -484,11 +484,11 @@ export function registerTable(): RegisterDef[] {
     { address: STATION.RUN_PERMIT, name: "Station.RunPermit", access: "R", unit: "0/1", description: "1 = line running with the safety circuit closed. ESP32 nodes must stop their actuators when 0 or when Sys.PlcHeartbeat stops changing for 1 s. Not a safety function: actuator power still goes through the safety relay." },
     { address: STATION.LABEL_REQUEST, name: "Station.LabelRequest", access: "R", unit: "id", description: "Container id held at LABEL waiting for its label, 0 = none." },
     { address: STATION.LABEL_DONE, name: "Station.LabelDone", access: "RW", unit: "id", description: "Scanner node writes the container id once the label is applied." },
-    { address: STATION.ARM_CMD, name: "Station.ArmCmd", access: "R", unit: "code", description: "Robotic arm command: 0 none, 1 HOME, 2 PICK_LID (lift the top lid from the magazine), 3 PLACE_LID (place the held lid on the container at CAP, release, return HOME). The lid-press cylinder seats the lid. Written before ArmCmdSeq." },
+    { address: STATION.ARM_CMD, name: "Station.ArmCmd", access: "R", unit: "code", description: "MaxArm command: 0 none, 1 HOME, 2 PICK_LID (suction the top lid from the magazine), 3 PLACE_LID (set the lid on the container at CAP, release suction, return HOME). The lid-press cylinder seats the lid. Written before ArmCmdSeq." },
     { address: STATION.ARM_CMD_SEQ, name: "Station.ArmCmdSeq", access: "R", unit: "count", description: "PLC increments (1..65535, skips 0) to issue ArmCmd. The station node runs each sequence number once." },
     { address: STATION.ARM_DONE_SEQ, name: "Station.ArmDoneSeq", access: "RW", unit: "count", description: "Station node copies ArmCmdSeq here when the command has finished, after writing ArmResult." },
-    { address: STATION.ARM_RESULT, name: "Station.ArmResult", access: "RW", unit: "code", description: "1 OK, 2 NO_LID (gripper closed on nothing), 3 LID_LOST, 4 SERVO_ERROR, 5 ABORTED (RunPermit dropped mid-move), 6 REFUSED (not homed / unknown command). The PLC decides retries and faults." },
-    { address: STATION.ARM_STATUS, name: "Station.ArmStatus", access: "RW", unit: "bits", description: "bit0 HOMED, bit1 BUSY, bit2 LID_HELD. Kept current by the station node." },
+    { address: STATION.ARM_RESULT, name: "Station.ArmResult", access: "RW", unit: "code", description: "1 OK, 2 NO_LID (pick found nothing; the MaxArm has no vacuum sensor and does not return this), 3 LID_LOST (not returned by the MaxArm), 4 SERVO_ERROR, 5 ABORTED (permit lost: joints stopped, nozzle released), 6 REFUSED (not homed / unknown command). The PLC decides retries and faults." },
+    { address: STATION.ARM_STATUS, name: "Station.ArmStatus", access: "RW", unit: "bits", description: "bit0 HOMED, bit1 BUSY, bit2 LID_HELD (MaxArm: suction pump commanded on, not a measured grip). Kept current by the station node." },
     { address: STATION.SORT_REQUEST, name: "Station.SortRequest", access: "R", unit: "id", description: "Container id at the sort sensor (QC) waiting for a height reading, 0 = none." },
     { address: STATION.SORT_DONE, name: "Station.SortDone", access: "RW", unit: "id", description: "Station node writes the container id after SortHeightMm." },
     { address: STATION.SORT_HEIGHT_MM, name: "Station.SortHeightMm", access: "RW", unit: "mm", description: "Measured bottle height, 0 = no valid reading. The PLC classifies the bottle type (config.sort) and rejects a mismatch with the recipe (BOTTLE_TYPE_MISMATCH)." },

@@ -1,16 +1,20 @@
-// Hiwonder / LewanSoul LX bus servos (the xArm's servos) on a half-duplex UART.
+// Hiwonder HTS-35H bus servos (the MaxArm joints) on a half-duplex UART.
 //
-// Packet: 0x55 0x55 ID LEN CMD params… CHECKSUM, LEN = params + 3,
+// Same Lobot frame the controller's LobotSerialServoControl library uses:
+// 0x55 0x55 ID LEN CMD params… CHECKSUM, LEN = params + 3,
 // CHECKSUM = ~(ID + LEN + CMD + params) & 0xFF. Positions are 0–1000 (0–240°).
+// Baud 115200. On the MaxArm board the bus is UART2: RX 35, TX 12, RX-enable 13,
+// TX-enable 14.
 #pragma once
 
 #include <Arduino.h>
 
-class LxBus {
+class BusServo {
  public:
   /**
    * @param txEn / rxEn  direction pins of the board's bus buffer (-1 = none)
-   * @param echo         TX and RX share one wire, so every sent byte comes back
+   * @param echo         TX and RX share one wire, so every sent byte comes back.
+   *                     The MaxArm buffer does not echo; leave this false.
    */
   void begin(HardwareSerial& serial, int rxPin, int txPin, int txEn, int rxEn, bool echo);
 

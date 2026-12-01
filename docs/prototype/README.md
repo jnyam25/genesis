@@ -3,7 +3,7 @@
 This folder explains how to connect the Genesis digital twin and operator HMI to the physical bottling prototype described in the team's bill of materials. The prototype uses:
 
 - the team's **Allen-Bradley Micro850 PLC (2080-L50E-24QBB)**, which supervises the line (belt, tank valves, reject and sort diverters, E-Stop monitoring), with a small **touch panel** or hardwired buttons for local control;
-- two **ESP32 station nodes**: #1 reads the preprinted QR (there is no labeler on this conveyor), #2 runs the robotic capping arm (a Hiwonder xArm that lifts a lid from the lid magazine and places it; a separate cylinder seats it) and the sort sensor. They reach the PLC over **Wi-Fi** through an access point on the control switch, and they only execute the PLC's requests and report back: **the PLC makes every decision**. Their firmware is in [`firmware/`](../../firmware) ([esp32.md](esp32.md));
+- two **ESP32 station nodes**: #1 reads the preprinted QR (there is no labeler on this conveyor), #2 runs the robotic capping arm (a Hiwonder MaxArm that sucks a lid from the lid magazine and places it; a separate cylinder seats it) and the sort sensor. They reach the PLC over **Wi-Fi** through an access point on the control switch, and they only execute the PLC's requests and report back: **the PLC makes every decision**. Their firmware is in [`firmware/`](../../firmware) ([esp32.md](esp32.md));
 - a **DC motor speed controller** on the conveyor, **24 V touch sensors** for bottle presence at the dry stations, and an **ONN-M4W** wall-mounted stack light (DC 24 V, red / yellow / green, buzzer) driven by the PLC;
 - a **monitoring PC/laptop** (or a Raspberry Pi) on wired Ethernet, which runs the bridge, the web HMI and the **FUXA** SCADA;
 - **Modbus TCP** between them, with an OPC UA mapping for later;
@@ -57,7 +57,7 @@ Related: [../api.md](../api.md) (HTTP API), [../configuration.md](../configurati
        ▼                     ▼                         ▼
  Presence sensors,     Touch panel          ┌──────────────────────┐  ┌──────────────────────────┐
  belt motor, two       (START, recipe,      │ ESP32 #1 scanner node│  │ ESP32 #2 station node    │
- valves, diverters,    status)              │ preprinted QR → Scan.*│ │ xArm places the lid,     │
+ valves, diverters,    status)              │ preprinted QR → Scan.*│ │ MaxArm places the lid,   │
  lid press, stack light                     │                      │  │ sort sensor → Station.*  │
                                             └──────────────────────┘  └──────────────────────────┘
  Hardwired E-Stop chain (line start, line end) → safety relay → removes power from every
