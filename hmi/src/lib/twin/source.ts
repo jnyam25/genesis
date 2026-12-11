@@ -149,6 +149,7 @@ export class HttpTwinDataSource implements TwinDataSource {
         setControlMode: (mode) => send("simControlMode", { mode }),
         pressLocalButton: (button) => send("simLocalButton", { button }),
         setPhysicalEStop: (buttonId, pressed) => send("simPhysicalEStop", { buttonId, pressed }),
+        setFaultBypass: (code, bypassed) => send("simFaultBypass", { code, bypassed }),
       },
     };
   }

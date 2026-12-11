@@ -79,6 +79,11 @@ export interface SafetyState {
   simulated: boolean;
   /** A station fault is latched: START is refused until RESET. */
   faultActive: boolean;
+  /**
+   * Bench override (virtual PLC only): fault codes the PLC is ignoring.
+   * Absent or empty on a real line.
+   */
+  faultBypass?: number[];
 }
 
 /**

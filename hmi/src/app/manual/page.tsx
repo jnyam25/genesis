@@ -25,7 +25,9 @@ import {
   Unlock,
   CircleDot,
   MonitorCog,
+  Wrench,
 } from "lucide-react";
+import { FAULT_LABELS } from "@/lib/twin/faults";
 import { useTwin } from "@/lib/twin/twin-context";
 import { refusal, type SafetyCommand } from "@/lib/twin/safety";
 import type { CommandResult } from "@/lib/twin/types";
@@ -325,6 +327,35 @@ export default function ControlsPage() {
                   ))}
                 </ul>
               </div>
+
+              {commands.sim.setFaultBypass && (
+                <div className="space-y-2 md:col-span-3">
+                  <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    <Wrench className="h-3.5 w-3.5" /> Bench overrides (virtual PLC): ignore these faults
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {FAULT_LABELS.map((f) => {
+                      const on = safety.faultBypass?.includes(f.code) ?? false;
+                      return (
+                        <Button
+                          key={f.code}
+                          variant={on ? "default" : "outline"}
+                          size="sm"
+                          className={on ? "bg-fuchsia-800 hover:bg-fuchsia-700 text-white" : ""}
+                          onClick={() =>
+                            run(`bypass-${f.code}`, `${on ? "Supervise" : "Ignore"} ${f.label}`, () => commands.sim!.setFaultBypass!(f.code, !on))
+                          }
+                        >
+                          {on ? "IGNORED" : "watched"} · {f.label}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    An ignored fault is not latched. A fault that is already latched still needs RESET.
+                  </p>
+                </div>
+              )}
             </CardContent>
           </Card>
         )}

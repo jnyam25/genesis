@@ -163,6 +163,11 @@ export interface SafetyState {
    * Optional: older sources do not send it.
    */
   faultActive?: boolean;
+  /**
+   * Bench override (virtual PLC only): fault codes the PLC is not latching.
+   * Optional: absent on a real line and on older sources.
+   */
+  faultBypass?: number[];
 }
 
 /** Result of a command: null on success, otherwise why it was refused. */
@@ -201,6 +206,8 @@ export interface TwinCommands {
     setControlMode(mode: ControlMode): CommandResult;
     pressLocalButton(button: LocalButton): CommandResult;
     setPhysicalEStop(buttonId: string, pressed: boolean): CommandResult;
+    /** Bench override (virtual PLC only): stop or resume latching one fault code. */
+    setFaultBypass?(code: number, bypassed: boolean): CommandResult;
   };
 }
 

@@ -64,7 +64,7 @@ Wire **PU+, DR+ and MF+ to the DevKit's +5 V**, not to the motor supply. Each mi
 
 ### The arm program
 
-The MaxArm's three joint servos follow **XYZ waypoints**, converted to servo pulses by Hiwonder's MaxArm kinematics ([`kinematics.cpp`](../../firmware/station-node/src/kinematics.cpp)). The path, the pump/valve polarity and the servo-bus mode are the ones proven on the arm by the standalone lid pick-up demo ("Consistent Lid Drops"). Every point is an offset in mm from HOME (arm upright, every joint at 500). Facing the arm with the board towards you: X+ right, Y− away from the arm, Z− down. The nozzle servo stays at `nozzle_us` (1500 µs, centered). GPIO 19 high sucks; GPIO 5 high releases.
+The MaxArm's three joint servos follow **XYZ waypoints**, converted to servo pulses by Hiwonder's MaxArm kinematics ([`kinematics.cpp`](../../firmware/station-node/src/kinematics.cpp)). The path and the pump/valve polarity are the ones proven on the arm by the standalone lid pick-up demo ("Consistent Lid Drops"). Every point is an offset in mm from HOME (arm upright, every joint at 500). Facing the arm with the board towards you: X+ right, Y− away from the arm, Z− down. The nozzle servo stays at `nozzle_us` (1500 µs, centered). GPIO 19 high sucks; GPIO 5 high releases.
 
 | Command | Moves |
 | --- | --- |
@@ -97,7 +97,7 @@ The lid-press cylinder seats the lid. The arm does not press.
 
 | Function | Default | Source |
 | --- | --- | --- |
-| Bus UART RX, TX | 35, 12; RX/TX-enable not driven (−1) | `LobotSerialServoControl` in auto-direction mode, as the lid demo uses it. 115200, no echo. Driving GPIO 13/14 as direction pins was part of the failed first build |
+| Bus UART RX, TX, RX-enable, TX-enable | 35, 12, 13, 14 | `LobotSerialServoControl`, 115200, no echo. Bench-tested: with the enable pins not driven (−1) the servos do not answer (`pos` → "a servo did not answer") |
 | Pump M1 | 19 high to suck, 21 held low | Lid demo `SuctionNozzle.cpp` (the reverse of `SuctionNozzle.py`) |
 | Valve M2 | 5 high to release, 18 held low | Lid demo `SuctionNozzle.cpp` |
 | Nozzle PWM | 15, 1500 µs | PWM port 1, `ESP32PWMServo.cpp` |
@@ -133,7 +133,7 @@ The default path works as shipped. Tune it only when the magazine or CAP moves. 
 
 `goto dx dy dz [ms]` moves to any offset from HOME, and `pos` prints where the nozzle is now.
 
-**Boards flashed with an earlier build keep their old settings in NVS.** `show`, then set `pump_a` 19, `pump_b` 21, `valve_a` 5, `valve_b` 18, `bus_txen` −1 and `bus_rxen` −1, and `move_ms` 500, `approach_ms` 500 and `suck_ms` 600 if they were changed. Then `reboot`. The old `p_<pose>` joint poses are ignored. If the board ran the xArm build, also set `bus_rx` 35, `bus_tx` 12 and `bus_echo` 0. GPIO 21 left as SDA fights the pump.
+**Boards flashed with an earlier build keep their old settings in NVS.** `show`, then set `pump_a` 19, `pump_b` 21, `valve_a` 5, `valve_b` 18, `bus_txen` 14 and `bus_rxen` 13, and `move_ms` 500, `approach_ms` 500 and `suck_ms` 600 if they were changed. Then `reboot`. The old `p_<pose>` joint poses are ignored. If the board ran the xArm build, also set `bus_rx` 35, `bus_tx` 12 and `bus_echo` 0. GPIO 21 left as SDA fights the pump.
 
 ## 5. Settings and bench testing
 
@@ -146,7 +146,7 @@ Both nodes keep their settings in NVS; `show` lists them, `set <key> <value>` ch
 | `plc_ip`, `plc_port`, `unit_id` | `192.168.10.10`, `502`, `1` | both |
 | `scan_rx`, `scan_tx`, `scan_baud`, `scan_trig`, `scan_pin`, `scan_ms` | 16, 17, 9600, `serial`, −1, 2000 | scanner |
 | `label_step`, `label_dir`, `label_ena`, `label_steps`, `label_us`, `label_sense`, `label_alarm` | 25, 26, 27, 400 steps, 500 µs, −1, −1 | scanner |
-| `bus_rx`, `bus_tx`, `bus_txen`, `bus_rxen`, `bus_echo` | 35, 12, −1, −1, 0 | station |
+| `bus_rx`, `bus_tx`, `bus_txen`, `bus_rxen`, `bus_echo` | 35, 12, 14, 13, 0 | station |
 | `move_ms`, `approach_ms`, `slow_ms`, `suck_ms`, `release_ms` | 500, 500, 2500, 600, 1000 | station |
 | `pump_a`, `pump_b`, `valve_a`, `valve_b`, `nozzle_pin`, `nozzle_us` | 19, 21, 5, 18, 15, 1500 | station |
 | `tolerance` | 40 | station |

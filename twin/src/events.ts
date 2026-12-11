@@ -118,6 +118,54 @@ export const FAULT_TEXT: Record<FaultCode, string> = {
   [FaultCode.STATION_NODE_OFFLINE]: "station node (ESP32 #2, robotic arm) offline",
 };
 
+/**
+ * Bench override names (VPLC_BYPASS) → fault codes. A bypassed fault is not
+ * latched by the virtual PLC, so the line can run with that part missing.
+ */
+export const FAULT_BYPASS_NAMES: Record<string, FaultCode> = {
+  labeler: FaultCode.LABELER,
+  scanner: FaultCode.SCANNER,
+  arm: FaultCode.ARM_SERVO,
+  "no-lid": FaultCode.ARM_NO_LID,
+  "lid-lost": FaultCode.ARM_LID_LOST,
+  sort: FaultCode.SORT_SENSOR,
+  "scanner-offline": FaultCode.SCANNER_NODE_OFFLINE,
+  "station-offline": FaultCode.STATION_NODE_OFFLINE,
+};
+
+/** Sim.FaultBypass bit for a fault code. */
+export const faultBypassBit = (code: FaultCode): number => 1 << (code - 1);
+
+/** Fault codes whose bit is set in a Sim.FaultBypass mask. */
+export function faultBypassCodes(mask: number): FaultCode[] {
+  return (Object.values(FaultCode).filter((v) => typeof v === "number") as FaultCode[]).filter(
+    (code) => (mask & faultBypassBit(code)) !== 0,
+  );
+}
+
+/**
+ * Parse VPLC_BYPASS: comma-separated names from FAULT_BYPASS_NAMES, numeric
+ * fault codes, or "all". Unknown entries are returned so the caller can warn.
+ */
+export function parseFaultBypass(value: string | undefined): { mask: number; unknown: string[] } {
+  let mask = 0;
+  const unknown: string[] = [];
+  for (const raw of (value ?? "").split(",")) {
+    const part = raw.trim().toLowerCase();
+    if (!part) continue;
+    if (part === "all") {
+      for (const code of Object.values(FAULT_BYPASS_NAMES)) mask |= faultBypassBit(code);
+    } else if (part in FAULT_BYPASS_NAMES) {
+      mask |= faultBypassBit(FAULT_BYPASS_NAMES[part]);
+    } else if (/^\d+$/.test(part) && Number(part) in FAULT_TEXT) {
+      mask |= faultBypassBit(Number(part) as FaultCode);
+    } else {
+      unknown.push(raw.trim());
+    }
+  }
+  return { mask, unknown };
+}
+
 /** Commands subject to safety/authority checks (wire contract: append only). */
 export enum SafetyCommand {
   START = 1,

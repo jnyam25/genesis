@@ -15,7 +15,7 @@
  */
 import { DEFAULT_CONFIG, MAX_TANKS, TANK_SLOTS, tankSlot } from "../config";
 import type { Snapshot, SnapshotContainer, SnapshotSortLane } from "../core";
-import { EVENT_SEVERITY, EventCode, formatEvent } from "../events";
+import { EVENT_SEVERITY, EventCode, FAULT_TEXT, FaultCode, faultBypassBit, faultBypassCodes, formatEvent } from "../events";
 import {
   LOCAL_BUTTONS,
   addTankColor,
@@ -150,6 +150,8 @@ export class PlcBridge {
   private hmiHeartbeat = 0;
   /** Detects PLC restarts (uptime going backwards) so event ids stay unique. */
   private epoch = 0;
+  /** Sim.FaultBypass from a simulated PLC (bench override); 0 on a real line. */
+  private faultBypassMask = 0;
   private lastUptime = -1;
   /** First time each event (by id) was seen — PLC events carry no timestamp. */
   private eventSeenAt = new Map<string, number>();
@@ -221,6 +223,18 @@ export class PlcBridge {
       this.reason =
         now - this.plcHeartbeatChangedAt > this.opts.heartbeatTimeoutMs ? "PLC heartbeat stopped (PLC in program mode or faulted?)" : null;
 
+      // Bench override: only a simulated PLC (virtual PLC) has Sim.FaultBypass.
+      if (bit(next.get(SYS.LINE_STATE) ?? 0, LINE_STATE_BITS.SIMULATION)) {
+        try {
+          const [mask] = await this.client.readHoldingRegisters(SIM.FAULT_BYPASS, 1);
+          this.faultBypassMask = mask;
+        } catch {
+          this.faultBypassMask = 0;
+        }
+      } else {
+        this.faultBypassMask = 0;
+      }
+
       this.hmiHeartbeat = u16(this.hmiHeartbeat + 1);
       await this.client.writeSingleRegister(SYS.HMI_HEARTBEAT, this.hmiHeartbeat);
     } catch (err) {
@@ -273,6 +287,7 @@ export class PlcBridge {
       remoteResetAllowed: bit(ls, LINE_STATE_BITS.REMOTE_RESET_ALLOWED),
       simulated: bit(ls, LINE_STATE_BITS.SIMULATION),
       faultActive: bit(ls, LINE_STATE_BITS.FAULT),
+      faultBypass: faultBypassCodes(this.faultBypassMask),
     };
   }
 
@@ -494,6 +509,17 @@ export class PlcBridge {
           const [current] = await this.client.readHoldingRegisters(SIM.PHYSICAL_ESTOP_MASK, 1);
           const next = req.pressed ? current | (1 << index) : current & ~(1 << index);
           await this.client.writeSingleRegister(SIM.PHYSICAL_ESTOP_MASK, next);
+          return null;
+        }
+        case "simFaultBypass": {
+          const code = req.code;
+          if (typeof code !== "number" || !(code in FAULT_TEXT)) {
+            return `simFaultBypass requires code one of ${Object.keys(FAULT_TEXT).join(", ")}`;
+          }
+          if (typeof req.bypassed !== "boolean") return "simFaultBypass requires boolean bypassed";
+          const [current] = await this.client.readHoldingRegisters(SIM.FAULT_BYPASS, 1);
+          const b = faultBypassBit(code as FaultCode);
+          await this.client.writeSingleRegister(SIM.FAULT_BYPASS, req.bypassed ? current | b : current & ~b);
           return null;
         }
       }

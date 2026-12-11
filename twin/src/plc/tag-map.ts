@@ -366,7 +366,7 @@ export const COIL = {
 export const COIL_COUNT = 16;
 
 // ---------------------------------------------------------------------------
-// Holding registers — simulation inputs (450..451). Only honoured while
+// Holding registers — simulation inputs (450..452). Only honoured while
 // LINE_STATE.SIMULATION = 1 (virtual PLC, or a PLC with SimInputs enabled).
 // ---------------------------------------------------------------------------
 
@@ -375,8 +375,13 @@ export const SIM = {
   PHYSICAL_ESTOP_MASK: 450,
   /** Simulated Local/Remote key switch: 1 = LOCAL, 0 = REMOTE. */
   LOCAL_MODE: 451,
+  /**
+   * Bench override (virtual PLC only): bit (code - 1) set = FaultCode `code`
+   * is not latched. The Micro850 does not map this register.
+   */
+  FAULT_BYPASS: 452,
 } as const;
-export const SIM_BLOCK = { start: 450, length: 2 };
+export const SIM_BLOCK = { start: 450, length: 3 };
 
 // ---------------------------------------------------------------------------
 // Scaling helpers
@@ -496,6 +501,7 @@ export function registerTable(): RegisterDef[] {
     { address: STATION.STATION_NODE_FAULTS, name: "Station.StationNodeFaults", access: "RW", unit: "bits", description: "Written only by the station node: bit0 arm servo bus, bit1 sort sensor. Same handling." },
     { address: SIM.PHYSICAL_ESTOP_MASK, name: "Sim.PhysicalEStopMask", access: "RW", unit: "bits", description: "SIMULATION ONLY: drives the physical E-Stop inputs. Ignored unless LineState.SIMULATION = 1. A physical PLC must never act on it with real outputs powered." },
     { address: SIM.LOCAL_MODE, name: "Sim.LocalMode", access: "RW", unit: "0/1", description: "SIMULATION ONLY: Local/Remote key switch (1 = LOCAL)." },
+    { address: SIM.FAULT_BYPASS, name: "Sim.FaultBypass", access: "RW", unit: "bits", description: "VIRTUAL PLC ONLY (bench override): bit (FaultCode - 1) set = that fault is not latched. The Micro850 does not map it." },
   );
   return rows;
 }

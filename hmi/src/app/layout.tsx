@@ -4,7 +4,7 @@ import "./globals.css";
 import { TwinProvider } from "@/lib/twin/twin-context";
 import { NavBar } from "@/components/dashboard/nav-bar";
 import { ActionBar } from "@/components/controls/action-bar";
-import { SafetyBanner } from "@/components/safety/safety-banner";
+import { BypassBanner, SafetyBanner } from "@/components/safety/safety-banner";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -35,6 +35,7 @@ export default function RootLayout({
         <TwinProvider>
           <NavBar />
           <SafetyBanner />
+          <BypassBanner />
           <ActionBar />
           {children}
         </TwinProvider>

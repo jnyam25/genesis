@@ -26,7 +26,7 @@ import {
 } from "../plc/tag-map";
 import { toHmiState } from "../hmi";
 import { DEFAULT_CONFIG } from "../config";
-import { EventCode, FaultCode, RefusalReason, RejectReason } from "../events";
+import { EventCode, FaultCode, RefusalReason, RejectReason, faultBypassBit, parseFaultBypass } from "../events";
 
 async function connectedClient(port: number): Promise<ModbusTcpClient> {
   const client = new ModbusTcpClient({ host: "127.0.0.1", port, timeoutMs: 1000 });
@@ -357,6 +357,50 @@ test("node supervision: a silent node or a node fault bit latches a fault and st
   plc.server.coils[COIL.SIM_LOCAL_RESET] = 1;
   runWith(plc, node, 0.2);
   assert.equal(r[SYS.FAULT_CODE], FaultCode.SORT_SENSOR, "RESET does not clear a fault whose cause is still present");
+});
+
+test("bench override: a bypassed fault is not latched; other faults still are", async () => {
+  assert.deepEqual(parseFaultBypass("sort, station-offline,bogus"), {
+    mask: faultBypassBit(FaultCode.SORT_SENSOR) | faultBypassBit(FaultCode.STATION_NODE_OFFLINE),
+    unknown: ["bogus"],
+  });
+  assert.equal(parseFaultBypass("all").mask, 0xff);
+
+  const plc = new VirtualPlc({ feed: false, externalNodes: { station: true }, faultBypass: parseFaultBypass("sort").mask });
+  const r = plc.server.registers;
+  const node = new FakeStationNode(r);
+  runWith(plc, node, 1);
+  r[STATION.STATION_NODE_FAULTS] = 1 << 1;
+  runWith(plc, node, 0.5);
+  assert.equal(r[SYS.FAULT_CODE], 0, "sort sensor bypassed");
+  assert.ok(!plc.core.safety.state().faultActive);
+
+  node.alive = false;
+  runWith(plc, node, NODE_HEARTBEAT_TIMEOUT_SEC + 0.5);
+  assert.equal(r[SYS.FAULT_CODE], FaultCode.STATION_NODE_OFFLINE, "other faults still latch");
+});
+
+test("bench override over Modbus: bridge exposes Sim.FaultBypass and simFaultBypass writes it", async () => {
+  const { plc, port } = await startPlc();
+  const bridge = await startBridge(port);
+  try {
+    plc.scan(0.1);
+    await bridge.poll();
+    assert.deepEqual(bridge.safetyState().faultBypass, []);
+    assert.equal(await bridge.command({ command: "simFaultBypass", code: FaultCode.SORT_SENSOR, bypassed: true }), null);
+    plc.scan(0.1);
+    await bridge.poll();
+    assert.deepEqual(bridge.safetyState().faultBypass, [FaultCode.SORT_SENSOR]);
+    assert.ok(plc.isBypassed(FaultCode.SORT_SENSOR));
+    assert.match((await bridge.command({ command: "simFaultBypass", code: 99, bypassed: true }))!, /requires code/);
+    assert.equal(await bridge.command({ command: "simFaultBypass", code: FaultCode.SORT_SENSOR, bypassed: false }), null);
+    plc.scan(0.1);
+    await bridge.poll();
+    assert.deepEqual(bridge.safetyState().faultBypass, []);
+  } finally {
+    bridge.stop();
+    await plc.stop();
+  }
 });
 
 test("bridge commands drive the PLC: digital E-Stop, release, reset, start, tank enable/disable", async () => {

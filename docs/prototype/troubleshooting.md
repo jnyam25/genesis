@@ -207,7 +207,9 @@ Extra commands: `status`, `teach on`, `teach off`, `path`, `pos`, `goto`, `jog`,
 | --- | --- |
 | `PATH INVALID` or fault 3 as soon as you try to start | The reason names the setting or the unreachable waypoint. Fix `x_mag`, `x_drop`, `x_via` or `x_lift_z` (`path` shows every point), then `teach off`, or `reboot` to reload. Teach is refused while `Station.RunPermit` is 1 |
 | Arm swings away from the magazine | Flip `x_sign` (default −1; `set x_sign 1`), then `reboot` |
-| Pump runs but the cup doesn't grip, or the servos ignore every move | The NVS still holds an earlier build's pins: `set pump_a 19`, `pump_b 21`, `valve_a 5`, `valve_b 18`, `bus_txen -1`, `bus_rxen -1`, then `reboot` |
+| Pump runs but the cup doesn't grip | The NVS still holds an earlier build's pins: `set pump_a 19`, `pump_b 21`, `valve_a 5`, `valve_b 18`, then `reboot` |
+| `servo bus FAULT`, or `pos` says "a servo did not answer" | `bus_txen` must be 14 and `bus_rxen` 13 (−1 leaves the bus buffer undriven and the servos never answer). Then check the 12 V supply and the servo cable. Note: `status` shows `servo bus ok` until the first probe, which only runs while a PLC is connected; `pos` is the real test |
+| `heartbeat stale` while the PLC heartbeat is counting, with `modbus errors` rising | A sort sensor that is configured but not wired stalls the loop on every retry. `set tof_enable 0` until it is connected, then `reboot` |
 | Arm never moves and there is no fault | The PLC sends arm commands only while the line is running. `status` should show `ArmCmdSeq` changing. `ArmResult` 6 means the node refused (not homed, or no permit); the PLC homes it on the next start |
 | `height` says `sensor not answering` | I²C wiring (`tof_sda` 17, `tof_scl` 16 by default; `i2c` checks the lines and scans the bus) or 3.3 V to the VL53L1X. GPIO 21 is the air pump, so SDA cannot be 21. The PLC latches fault 6 |
 | Height is off by a fixed amount | `set tof_mount` to the sensor's height above the belt, in mm, then `reboot`. `height` prints distance and the bottle height |

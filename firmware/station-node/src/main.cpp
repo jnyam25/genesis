@@ -38,8 +38,8 @@ static std::vector<node::Setting> settings() {
   s.insert(s.end(), {
       {"bus_rx", "35", "HTS-35H bus UART RX (MaxArm board)"},
       {"bus_tx", "12", "HTS-35H bus UART TX (MaxArm board)"},
-      {"bus_txen", "-1", "bus buffer TX-enable, -1 = not driven (the working demo leaves GPIO 14 alone)"},
-      {"bus_rxen", "-1", "bus buffer RX-enable, -1 = not driven (the working demo leaves GPIO 13 alone)"},
+      {"bus_txen", "14", "bus buffer TX-enable (MaxArm transmitEnablePin). -1 = not driven: the servos then do not answer on this board"},
+      {"bus_rxen", "13", "bus buffer RX-enable (MaxArm receiveEnablePin)"},
       {"bus_echo", "0", "1 = TX and RX share one wire (the MaxArm buffer does not echo)"},
       {"move_ms", "500", "move time between waypoints (ms)"},
       {"approach_ms", "500", "move time down onto the lid and back up (ms)"},

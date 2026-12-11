@@ -1,6 +1,7 @@
 "use client";
 
-import { KeyRound, OctagonX, RotateCcw, TriangleAlert } from "lucide-react";
+import { KeyRound, OctagonX, RotateCcw, TriangleAlert, Wrench } from "lucide-react";
+import { faultLabel } from "@/lib/twin/faults";
 import { useTwin } from "@/lib/twin/twin-context";
 
 /** One line when the line is not free to run. Actions sit in the bar below. */
@@ -46,6 +47,21 @@ export function SafetyBanner() {
     );
   }
   return null;
+}
+
+/**
+ * Bench override: always shown while the (virtual) PLC is ignoring faults, so
+ * nobody mistakes a bench run for a supervised line.
+ */
+export function BypassBanner() {
+  const { state, loading } = useTwin();
+  const codes = state.safety?.faultBypass ?? [];
+  if (loading || codes.length === 0) return null;
+  return (
+    <Banner tone="bg-fuchsia-900 text-white" icon={<Wrench className="h-5 w-5 shrink-0" />}>
+      BENCH OVERRIDE · faults ignored: {codes.map(faultLabel).join(" · ")}
+    </Banner>
+  );
 }
 
 function Banner({ tone, icon, children }: { tone: string; icon: React.ReactNode; children: React.ReactNode }) {

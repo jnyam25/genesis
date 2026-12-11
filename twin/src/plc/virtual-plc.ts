@@ -42,7 +42,7 @@
 import { loadLocalEnv } from "../load-env";
 import { DEFAULT_CONFIG, MAX_TANKS, TANK_SLOTS, tankSlot } from "../config";
 import { TwinCore, type Container, type StationDriver, type StationResult } from "../core";
-import { FaultCode, RejectReason, TankChangeRefusal } from "../events";
+import { FAULT_TEXT, FaultCode, RejectReason, TankChangeRefusal, faultBypassBit, faultBypassCodes, parseFaultBypass } from "../events";
 import { nextBarcode } from "../feeder";
 import { hmiStatus, liveOee, visibleContainers } from "../hmi";
 import { ArmSequencer } from "./arm-sequencer";
@@ -146,6 +146,11 @@ export interface VirtualPlcOptions {
   /** Field nodes that are real ESP32s on the network; the others are simulated. */
   externalNodes?: ExternalNodes;
   unitId?: number;
+  /**
+   * Bench override: initial Sim.FaultBypass mask (bit code-1). Bypassed faults
+   * are never latched. The HMI can change it while the virtual PLC runs.
+   */
+  faultBypass?: number;
 }
 
 /** Parse VPLC_NODES ("scanner", "station", "scanner,station", "all"). */
@@ -181,6 +186,8 @@ export class VirtualPlc implements StationDriver {
   private readonly watches: NodeWatch[] = [];
   /** Latched faults, oldest first (Sys.FaultCode shows the first). */
   private faults: FaultCode[] = [];
+  /** Bypassed faults already reported on the console (cleared when the bit clears). */
+  private bypassLogged = new Set<FaultCode>();
   private debugTimer?: number;
   /** External plant (ProtoTwin): previous SCAN sensor, for the load edge. */
   private plantScanPrev = false;
@@ -216,6 +223,7 @@ export class VirtualPlc implements StationDriver {
     this.core.presenceSensor = (stationId) => this.plantSensor(stationId);
     // Simulated key switch starts where the configured line starts.
     this.server.registers[SIM.LOCAL_MODE] = this.core.safety.controlMode === "local" ? 1 : 0;
+    this.server.registers[SIM.FAULT_BYPASS] = u16(options.faultBypass ?? 0);
     this.publish();
   }
 
@@ -445,8 +453,20 @@ export class VirtualPlc implements StationDriver {
     }
   }
 
+  /** Bench override: is this fault bypassed (Sim.FaultBypass)? */
+  isBypassed(code: FaultCode): boolean {
+    return (this.server.registers[SIM.FAULT_BYPASS] & faultBypassBit(code)) !== 0;
+  }
+
   private latchFault(code: FaultCode, stationId: string): void {
     if (this.faults.includes(code)) return;
+    if (this.isBypassed(code)) {
+      if (!this.bypassLogged.has(code)) {
+        this.bypassLogged.add(code);
+        console.log(`[virtual-plc] BENCH OVERRIDE: ignoring fault ${code} at ${stationId} (${FAULT_TEXT[code]})`);
+      }
+      return;
+    }
     this.faults.push(code);
     this.core.raiseFault(code, stationId);
   }
@@ -455,6 +475,7 @@ export class VirtualPlc implements StationDriver {
   private superviseNodes(): void {
     const r = this.server.registers;
     const now = this.core.simTimeSec;
+    for (const code of this.bypassLogged) if (!this.isBypassed(code)) this.bypassLogged.delete(code);
     for (const w of this.watches) {
       if (r[w.heartbeat] !== w.last) {
         w.last = r[w.heartbeat];
@@ -649,7 +670,11 @@ if (require.main === module) {
   const unitId = process.env.VPLC_UNIT_ID ? Number(process.env.VPLC_UNIT_ID) : 1;
   const externalNodes = parseExternalNodes(process.env.VPLC_NODES);
   const follow = process.env.VPLC_FOLLOW === "1";
-  const plc = new VirtualPlc({ feed: process.env.VPLC_FEED !== "0" && !follow, externalNodes, unitId, follow });
+  const bypass = parseFaultBypass(process.env.VPLC_BYPASS);
+  if (bypass.unknown.length > 0) {
+    console.warn(`[virtual-plc] VPLC_BYPASS: ignoring unknown ${bypass.unknown.join(", ")} (use names from FAULT_BYPASS_NAMES, fault codes 1-8, or "all")`);
+  }
+  const plc = new VirtualPlc({ feed: process.env.VPLC_FEED !== "0" && !follow, externalNodes, unitId, follow, faultBypass: bypass.mask });
   // VPLC_PLANT=1: start with an external plant (ProtoTwin) owning the sensors.
   if (process.env.VPLC_PLANT === "1") plc.server.registers[PLANT.MODE] = 1;
   const node = (real: boolean | undefined) => (real ? "REAL ESP32 (heartbeat watched)" : "simulated");
@@ -661,6 +686,12 @@ if (require.main === module) {
       console.log(follow ? "[virtual-plc] following the Micro850. Status words come from the plc-link. This heartbeat stays local." : `[virtual-plc] bottle feed ${process.env.VPLC_FEED === "0" ? "OFF" : "ON"}`);
       console.log(`[virtual-plc] scanner node (label + barcode): ${node(externalNodes.scanner)}`);
       console.log(`[virtual-plc] station node (robotic arm + sort sensor): ${node(externalNodes.station)}`);
+      const bypassed = faultBypassCodes(bypass.mask);
+      console.log(
+        bypassed.length > 0
+          ? `[virtual-plc] BENCH OVERRIDE active: faults not latched: ${bypassed.map((c) => `${c} ${FAULT_TEXT[c]}`).join("; ")}`
+          : "[virtual-plc] bench override: none (set VPLC_BYPASS, or toggle from the HMI Manual page)",
+      );
     })
     .catch((err: NodeJS.ErrnoException) => {
       console.error(

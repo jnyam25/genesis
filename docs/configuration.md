@@ -63,6 +63,7 @@ The names and colours in `TANK_SLOTS` are only **defaults**. Operators rename an
 | `VPLC_UNIT_ID` | `1` | Unit id it answers |
 | `VPLC_FEED` | on | `0` turns off bottle arrivals |
 | `VPLC_NODES` | none (both simulated) | Which ESP32 nodes are **real**: `scanner`, `station`, `scanner,station` or `all`. The others are simulated in-process. The virtual PLC watches a real node's heartbeat and latches a fault (`SCANNER_NODE_OFFLINE` or `STATION_NODE_OFFLINE`) when it stops. With a real scanner node, bottles arrive without a known label and the recipe comes only from what the scanner reads |
+| `VPLC_BYPASS` | none | **Bench override.** Faults the virtual PLC will not latch, comma-separated: `labeler`, `scanner`, `arm`, `no-lid`, `lid-lost`, `sort`, `scanner-offline`, `station-offline`, a fault code `1`–`8`, or `all`. Example: `VPLC_NODES=station VPLC_BYPASS=sort` runs the real arm with no sort sensor wired. Stored in `Sim.FaultBypass` (register 452). The HMI shows a **BENCH OVERRIDE** banner on every page while any bypass is on. It also has toggles under Manual → Local control panel. A fault that is already latched still needs RESET. The Micro850 has no such register, so a real line cannot be overridden |
 
 `npm run dev:plc-sim` passes these variables through to its virtual PLC.
 

@@ -104,7 +104,7 @@ export const HMI_COMMANDS = [
  * Simulation-only commands that operate the *physical* controls of a simulated
  * line (local control panel and E-Stop buttons). Refused by a real PLC.
  */
-export const SIM_COMMANDS = ["simControlMode", "simLocalButton", "simPhysicalEStop"] as const;
+export const SIM_COMMANDS = ["simControlMode", "simLocalButton", "simPhysicalEStop", "simFaultBypass"] as const;
 
 export type HmiCommand = (typeof HMI_COMMANDS)[number];
 export type SimCommand = (typeof SIM_COMMANDS)[number];
@@ -226,6 +226,10 @@ export interface CommandRequest {
   buttonId?: unknown;
   /** simPhysicalEStop: pressed (true) or released (false) */
   pressed?: unknown;
+  /** simFaultBypass: fault code (FaultCode) */
+  code?: unknown;
+  /** simFaultBypass: bypass (true) or supervise again (false) */
+  bypassed?: unknown;
 }
 
 export function isKnownCommand(command: unknown): command is HmiCommand | SimCommand {
@@ -318,5 +322,7 @@ export function applyHmiCommand(core: TwinCore, req: CommandRequest): string | n
       core.setPhysicalEStop(req.buttonId, req.pressed);
       return null;
     }
+    case "simFaultBypass":
+      return "simFaultBypass needs the virtual PLC (GENESIS_MODE=plc): the in-process twin latches no node faults";
   }
 }
