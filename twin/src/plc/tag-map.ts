@@ -304,7 +304,7 @@ export const STATION_BLOCK = { start: 420, length: 13 };
 /** Station.ArmCmd values. */
 export const ARM_CMD = {
   NONE: 0,
-  /** Move to the taught HOME pose (clear of the belt). The MaxArm leaves the suction pump as it is. */
+  /** Move to HOME, the arm upright (clear of the belt). The MaxArm leaves the suction pump as it is. */
   HOME: 1,
   /** Suck the top lid from the magazine and return to HOME with the pump on. */
   PICK_LID: 2,

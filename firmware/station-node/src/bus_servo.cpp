@@ -59,12 +59,12 @@ void BusServo::send(uint8_t id, uint8_t cmd, const uint8_t* params, uint8_t coun
 }
 
 bool BusServo::receive(uint8_t id, uint8_t cmd, uint8_t* params, uint8_t count) {
-  // Expect: 0x55 0x55 ID LEN CMD params… CHECKSUM
+  // Expect: 0x55 0x55 ID LEN CMD params… CHECKSUM. Any other complete frame (for
+  // example our own request echoed back by the bus buffer) is skipped.
   uint8_t frame[16];
-  const size_t size = 6 + count;
-  size_t got = 0;
+  size_t got = 0, size = sizeof(frame);
   const uint32_t start = millis();
-  while (got < size && millis() - start < REPLY_TIMEOUT_MS) {
+  while (millis() - start < REPLY_TIMEOUT_MS) {
     if (!serial_->available()) continue;
     const uint8_t b = serial_->read();
     if (got < 2 && b != HEADER) {
@@ -72,13 +72,23 @@ bool BusServo::receive(uint8_t id, uint8_t cmd, uint8_t* params, uint8_t count) 
       continue;
     }
     frame[got++] = b;
+    if (got == 4) {
+      size = size_t(frame[3]) + 3;
+      if (frame[3] < 3 || size > sizeof(frame)) {
+        got = 0;
+        continue;
+      }
+    }
+    if (got < 4 || got < size) continue;
+    uint8_t sum = 0;
+    for (size_t i = 2; i < size - 1; i++) sum += frame[i];
+    if (frame[2] == id && frame[3] == count + 3 && frame[4] == cmd && uint8_t(~sum) == frame[size - 1]) {
+      memcpy(params, frame + 5, count);
+      return true;
+    }
+    got = 0;  // not our reply: look for the next frame
   }
-  if (got < size || frame[2] != id || frame[3] != count + 3 || frame[4] != cmd) return false;
-  uint8_t sum = 0;
-  for (size_t i = 2; i < size - 1; i++) sum += frame[i];
-  if (uint8_t(~sum) != frame[size - 1]) return false;
-  memcpy(params, frame + 5, count);
-  return true;
+  return false;
 }
 
 void BusServo::move(uint8_t id, uint16_t position, uint16_t ms) {

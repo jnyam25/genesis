@@ -7,6 +7,7 @@ dist/
 out/
 runtime/
 .pio/
+compile_commands.json
 
 # Env files (keep the documented example)
 .env*
@@ -20,3 +21,8 @@ Thumbs.db
 # Browser/Electron cache
 DawnCache/
 GPUCache/
+
+# Connected Components Workbench: per-user editor state and lock files
+plc/.vs/
+*.CCW.tmp
+plc/Controller/*_Backup.zip

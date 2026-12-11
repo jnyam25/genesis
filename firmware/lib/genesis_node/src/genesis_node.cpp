@@ -28,6 +28,12 @@ std::vector<Setting> networkSettings(const char* defaultIp) {
 void Config::begin(const char* nvsNamespace, const std::vector<Setting>& settings) {
   ns_ = nvsNamespace;
   settings_ = settings;
+  Preferences prefs;
+  if (!prefs.begin(ns_.c_str(), false)) {
+    Serial.printf("NVS: failed to open namespace '%s'\n", ns_.c_str());
+    return;
+  }
+  prefs.end();
 }
 
 const Setting* Config::find(const String& key) const {
@@ -82,6 +88,31 @@ static bool onTransaction(Modbus::ResultCode event, uint16_t, void*) {
   return true;
 }
 
+// The number of networks the last scan found, read directly because scanComplete()
+// can report a finished scan as failed (see the `wifi` command).
+struct ScanResults : WiFiScanClass {
+  static int count() { return _scanCount; }
+};
+
+// Log why the Wi-Fi link drops or fails to join (once per distinct reason, and on connect).
+static uint8_t lastWifiReason = 0;
+static void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    const uint8_t reason = info.wifi_sta_disconnected.reason;
+    if (reason == lastWifiReason) return;
+    lastWifiReason = reason;
+    const char* hint = reason == WIFI_REASON_NO_AP_FOUND               ? " (SSID not found: name, range, or 5 GHz band)"
+                       : reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+                               reason == WIFI_REASON_HANDSHAKE_TIMEOUT ? " (wrong wifi_pass, or WPA3-only access point)"
+                       : reason == WIFI_REASON_ASSOC_FAIL              ? " (access point refused the association)"
+                                                                       : "";
+    Serial.printf("wifi: disconnected, reason %u%s\n", reason, hint);
+  } else if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
+    lastWifiReason = 0;
+    Serial.printf("wifi: joined %s, channel %u\n", WiFi.SSID().c_str(), unsigned(WiFi.channel()));
+  }
+}
+
 void PlcLink::begin(const Config& config, const char* hostname) {
   ssid_ = config.get("wifi_ssid");
   pass_ = config.get("wifi_pass");
@@ -89,6 +120,7 @@ void PlcLink::begin(const Config& config, const char* hostname) {
   port_ = config.getInt("plc_port");
   unit_ = config.getInt("unit_id");
 
+  WiFi.onEvent(onWifiEvent);
   WiFi.setHostname(hostname);  // must precede WiFi.mode() on arduino-esp32 2.x
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // modem sleep adds 100+ ms latency spikes
@@ -208,7 +240,7 @@ void Console::dispatch(String line) {
   args.trim();
 
   if (cmd == "help") {
-    Serial.println("Commands:\n  show                 settings\n  set <key> <value>    change a setting (saved; most apply after reboot)\n  reboot");
+    Serial.println("Commands:\n  show                 settings\n  set <key> <value>    change a setting (saved; most apply after reboot)\n  wifi                 link state and a scan of nearby networks\n  reboot");
     Serial.print(nodeHelp_);
   } else if (cmd == "show") {
     config_->print(Serial);
@@ -217,6 +249,54 @@ void Console::dispatch(String line) {
     const String key = sp < 0 ? args : args.substring(0, sp);
     const String value = sp < 0 ? String() : args.substring(sp + 1);
     Serial.println(config_->set(key, value) ? "ok (reboot to apply network settings)" : "unknown key — `show` lists them");
+  } else if (cmd == "wifi") {
+    const bool up = WiFi.status() == WL_CONNECTED;
+    Serial.printf("wifi %s: ssid '%s'", up ? "up" : "down", config_->get("wifi_ssid").c_str());
+    if (up) Serial.printf(", ip %s, rssi %d dBm, channel %u", WiFi.localIP().toString().c_str(), WiFi.RSSI(), unsigned(WiFi.channel()));
+    Serial.printf(", last disconnect reason %u\n", lastWifiReason);
+    // A join attempt aborts a scan, or keeps it from starting. With the link down,
+    // stop the attempt in progress and keep the library's auto-reconnect off until the
+    // scan is over; its one-time retry of the first join can still interrupt, so try up
+    // to three times. PlcLink starts the next join attempt within 5 s.
+    const bool autoReconnect = WiFi.getAutoReconnect();
+    WiFi.setAutoReconnect(false);
+    int n = 0;
+    const char* problem = nullptr;
+    for (int attempt = 0; attempt < (up ? 1 : 3); attempt++) {
+      if (!up) {
+        WiFi.disconnect();
+        delay(attempt ? 1000 : 300);
+      }
+      // Async, so the watchdog keeps being fed. scanComplete() is not used: arduino-esp32
+      // 2.x has it report WIFI_SCAN_FAILED after max_ms_per_chan x 20 even when the scan
+      // then finishes, and a scan while joined (back to the home channel between
+      // channels) takes about 8 s. Wait for the scan-done event bit instead.
+      if (WiFi.scanNetworks(true, true, false, 120) == WIFI_SCAN_FAILED) {
+        n = 0;
+        problem = "scan could not start (the radio is busy joining; try again in a few seconds)";
+        continue;
+      }
+      const uint32_t t0 = millis();
+      while (!(WiFi.getStatusBits() & WIFI_SCAN_DONE_BIT) && millis() - t0 < 15000) {
+        watchdogFeed();
+        delay(50);
+      }
+      if (!(WiFi.getStatusBits() & WIFI_SCAN_DONE_BIT)) {
+        n = 0;
+        problem = "scan did not finish in 15 s: the Wi-Fi radio is not working";
+        break;
+      }
+      n = ScanResults::count();
+      problem = n ? nullptr : "scan: no networks heard (2.4 GHz only). Check the antenna / try nearer the Pi";
+      if (n) break;
+    }
+    if (problem) Serial.printf("  %s\n", problem);
+    for (int i = 0; i < n; i++) {
+      Serial.printf("  %-32s ch %2d  %4d dBm  auth %d%s\n", WiFi.SSID(i).c_str(), WiFi.channel(i), WiFi.RSSI(i), int(WiFi.encryptionType(i)),
+                    WiFi.SSID(i) == config_->get("wifi_ssid") ? "   <- wifi_ssid" : "");
+    }
+    WiFi.scanDelete();
+    WiFi.setAutoReconnect(autoReconnect);
   } else if (cmd == "reboot") {
     ESP.restart();
   } else if (!handler_ || !handler_(cmd, args, Serial)) {

@@ -282,7 +282,7 @@ Then save. The `.ccwsln` and its folder in `plc/` are the program.
 Do this with field power off and the ESP32 nodes unpowered.
 
 1. Connect USB, or Ethernet at `192.168.10.50` to the PLC at `192.168.10.10`.
-2. **Discover** the controller if this PC has not seen it, and check the firmware revision against the project.
+2. **Discover** the controller if this PC has not seen it, and check the firmware revision against the project. The repo ships no connection path, because CCW stores it as `<PC name>!<RSLinx driver>\<address>` in `Controller\Controller\DevicePref.xml`, which only works on the PC that saved it. On each PC, pick the path in **Connect** (USB: `AB_VBP-1` → Micro850; Ethernet: `AB_ETH-1` → `192.168.10.10`). Don't commit the change CCW then makes to `DevicePref.xml`; `git checkout -- plc/Controller/Controller/DevicePref.xml` undoes it.
 3. Download. Enter the controller password. Stay in Program until the safety checks for this stage are done.
 4. Switch to Run only when commissioning stage 3 says so. Outputs must still be unable to move: `SimInputs` off, or the safety circuit open.
 5. With a Modbus TCP client, unit id 1, port 502, read holding register 0. It must be **4** (`Sys.ProtocolVersion`). Register 1 (`Sys.PlcHeartbeat`) must change about every 100 ms. CCW shows the same words as `MB_Sys[0]` and `MB_Sys[1]`.

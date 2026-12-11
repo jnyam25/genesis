@@ -329,7 +329,7 @@ The station node runs on the Hiwonder MaxArm's ESP32 (3 HTS-35H bus servos and a
 
 | Command (`Station.ArmCmd`) | What the arm does |
 | --- | --- |
-| 1 HOME | Move to the home pose. The pump is left as it is |
+| 1 HOME | Move to HOME (arm upright). The pump is left as it is |
 | 2 PICK_LID | Suck the top lid from the magazine and return home with the pump on. The nozzle has no vacuum sensor, so a miss still comes back OK |
 | 3 PLACE_LID | Set the lid on the container at CAP, release suction, return home. The press cylinder seats it |
 
@@ -338,9 +338,9 @@ The station node runs on the Hiwonder MaxArm's ESP32 (3 HTS-35H bus servos and a
 | 1 OK | Finished |
 | 2 NO_LID | Pick found nothing. The MaxArm firmware does not return this; the code stays so a vacuum switch can be added later |
 | 3 LID_LOST | The lid was lost between pick and place. The MaxArm firmware does not return this |
-| 4 SERVO_ERROR | A joint servo didn't answer or didn't reach its pose |
+| 4 SERVO_ERROR | A joint servo didn't answer or didn't reach its target |
 | 5 ABORTED | `RunPermit` dropped mid-move; the joints stopped and the valve opened (not homed, pump off) |
-| 6 REFUSED | The node couldn't start: no permit, poses not taught, servo bus down |
+| 6 REFUSED | The node couldn't start: no permit, arm path invalid, servo bus down |
 
 `Station.ArmStatus` (written by the node): bit0 HOMED, bit1 BUSY, bit2 LID_HELD (pump commanded on).
 

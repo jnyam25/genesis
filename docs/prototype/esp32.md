@@ -64,19 +64,21 @@ Wire **PU+, DR+ and MF+ to the DevKit's +5 V**, not to the motor supply. Each mi
 
 ### The arm program
 
-The MaxArm's three joint servos move between **taught poses**. The nozzle servo stays at `nozzle_us` (1500 µs, centered). Pump and valve follow Hiwonder's controller library: GPIO 21 high sucks, GPIO 18 high releases.
+The MaxArm's three joint servos follow **XYZ waypoints**, converted to servo pulses by Hiwonder's MaxArm kinematics ([`kinematics.cpp`](../../firmware/station-node/src/kinematics.cpp)). The path, the pump/valve polarity and the servo-bus mode are the ones proven on the arm by the standalone lid pick-up demo ("Consistent Lid Drops"). Every point is an offset in mm from HOME (arm upright, every joint at 500). Facing the arm with the board towards you: X+ right, Y− away from the arm, Z− down. The nozzle servo stays at `nozzle_us` (1500 µs, centered). GPIO 19 high sucks; GPIO 5 high releases.
 
 | Command | Moves |
 | --- | --- |
-| `HOME` (1) | To the HOME pose, clear of the belt and the magazine. The pump is left as it is. From an unknown position it moves slowly (`slow_ms`) |
-| `PICK_LID` (2) | Above the magazine → down onto the top lid → pump on (`suck_ms`) → up → HOME |
-| `PLACE_LID` (3) | Above the container at CAP → down until the lid rests on the mouth → valve open (`release_ms`) → up → HOME |
+| `HOME` (1) | To HOME, clear of the belt and the magazine. The pump is left as it is. From an unknown position it moves slowly (`slow_ms`) |
+| `PICK_LID` (2) | Above the magazine (`x_mag` at dz 0) → down onto the top lid (`x_mag`) → pump on (`suck_ms`) → lift to `x_lift_z` → HOME, holding the lid |
+| `PLACE_LID` (3) | Through the `x_via` points at `x_lift_z` → drop point `x_drop` → valve open (`release_ms`) → HOME |
+
+Default path (`path` prints it with the servo pulses), in the offsets of "Consistent Lid Drops.txt": magazine 10, −35, −125; lift −50; via 75,50 → 75,80 → 125,80 → 175,80; drop 200, 80, −50. `x_sign` −1 applies them in the direction the demo board actually ran (its sequence read back as X −10 … −200; the .txt was written against a library with the X axis mirrored). Moves take `move_ms` (500 ms), as in the demo. The pump stays on from the pick until the drop point. The PLC may hold a pre-picked lid while the belt moves, so the demo's trick of venting early and letting leftover vacuum hold the lid for about 5 s is not used.
 
 The lid-press cylinder seats the lid. The arm does not press.
 
 **There is no lid sensor.** The nozzle cannot tell a miss from a hit, so the node does not return `NO_LID` or `LID_LOST`. `ArmStatus` bit2 means the pump is commanded on. An empty magazine still looks like a successful pick. Keep the magazine filled; a can that arrives at the press without a lid is an operator miss, not a latched arm fault. The result codes stay in the register map so a vacuum switch can be added later without a protocol change. The PLC still retries `NO_LID` and latches `ARM_LID_LOST` if some other node returns them.
 
-**Joint moves are verified.** After each move's time plus 100 ms, the node reads servos 1–3; a servo that doesn't answer, or isn't within `tolerance` 800 ms later, stops the joints, opens the valve, and reports `SERVO_ERROR`. The pump and valve are timed. The nozzle servo cannot be read back.
+**The last move is verified.** Every command ends with a move to HOME. After that move's time plus 100 ms, the node reads servos 1–3. A servo that doesn't answer, or isn't within `tolerance` 800 ms later, stops the joints, opens the valve and reports `SERVO_ERROR`. The moves in between are timed, as in the demo. The cup pressing on the lid stack can stop the arm short of its target, so checking those moves would fail a good pick. A waypoint that is out of reach, or outside the servo limits (servo 2 ≤ 700, servo 3 ≥ 470, ≥ 50 mm from the base column, z ≤ 255 mm), invalidates the whole path. The node then reports the arm fault bit and refuses commands, and `status` names the point. The pump and valve are timed. The nozzle servo cannot be read back.
 
 **Results** (`Station.ArmResult`) and what the PLC does with them ([`arm-sequencer.ts`](../../twin/src/plc/arm-sequencer.ts)):
 
@@ -87,7 +89,7 @@ The lid-press cylinder seats the lid. The arm does not press.
 | 3 `LID_LOST` | Lid lost before placing. **This firmware does not return it** | Latch `ARM_LID_LOST` (5); the container is rejected |
 | 4 `SERVO_ERROR` | A joint servo didn't answer or didn't arrive | Latch `ARM_SERVO` (3) |
 | 5 `ABORTED` | Permit or PLC heartbeat lost mid-move. Joints stop and the valve opens | Re-home on the next start. The pump is off, so an aborted `PLACE_LID` rejects that container |
-| 6 `REFUSED` | Not homed (only `HOME` allowed), unknown command, no permit, poses not taught, or servo bus down | Re-home |
+| 6 `REFUSED` | Not homed (only `HOME` allowed), unknown command, no permit, path invalid, or servo bus down | Re-home |
 
 `Station.ArmStatus` (bit0 `HOMED`, bit1 `BUSY`, bit2 `LID_HELD`) is written whenever it changes and at least once a second. `HOMED` is cleared by an abort, a servo error, teach mode, or a restart, so the PLC always sends `HOME` first. The PLC sequences HOME → PICK_LID (while the belt brings the next container) → PLACE_LID when a container is held at CAP → PICK_LID …
 
@@ -95,11 +97,12 @@ The lid-press cylinder seats the lid. The arm does not press.
 
 | Function | Default | Source |
 | --- | --- | --- |
-| Bus UART RX, TX, RX-enable, TX-enable | 35, 12, 13, 14 | `ESPMax` / `LobotSerialServoControl`, 115200, no echo |
-| Pump M1 | 21 high to suck, 19 held low | `SuctionNozzle.py` |
-| Valve M2 | 18 high to release, 5 held low | `SuctionNozzle.py` |
+| Bus UART RX, TX | 35, 12; RX/TX-enable not driven (−1) | `LobotSerialServoControl` in auto-direction mode, as the lid demo uses it. 115200, no echo. Driving GPIO 13/14 as direction pins was part of the failed first build |
+| Pump M1 | 19 high to suck, 21 held low | Lid demo `SuctionNozzle.cpp` (the reverse of `SuctionNozzle.py`) |
+| Valve M2 | 5 high to release, 18 held low | Lid demo `SuctionNozzle.cpp` |
 | Nozzle PWM | 15, 1500 µs | PWM port 1, `ESP32PWMServo.cpp` |
-| Sort sensor I²C | SDA 26, SCL 22 | GPIO header. GPIO 21 is the pump, so the sensor cannot use the ESP32's default SDA |
+| Sort sensor I²C | SDA 17, SCL 16 | GPIO header. GPIO 21 is the pump, so the sensor cannot use the ESP32's default SDA |
+| IR obstacle sensor (bench only) | 27, active low | `ir_mode` 2 runs pick + place locally while the PLC is not connected. It homes first if needed, and waits 1 s between cycles |
 
 Bolt the base suction cups down before teaching. Those cups hold the base to the bench; they are not the nozzle. Success on first power-up of the stock firmware is LED1 flashing and a DiDi from the buzzer. After this firmware is flashed, the console banner replaces that check.
 
@@ -111,20 +114,26 @@ On a new `Station.SortRequest`, the node takes five fresh VL53L1X readings (up t
 
 ### Fault bits (`Station.StationNodeFaults`), live while the cause lasts
 
-- **bit0 arm**: a servo stopped answering the idle probe (one servo every 500 ms, three misses in a row), the poses have not been taught, or teach mode is on. The PLC latches `ARM_SERVO`, so the line cannot start with an untaught arm or while someone is teaching it.
+- **bit0 arm**: a servo stopped answering the idle probe (one servo every 500 ms, three misses in a row), a path point is unreachable or a path setting doesn't parse, or teach mode is on. The PLC latches `ARM_SERVO`, so the line cannot start with a bad path or while someone is tuning it.
 - **bit1 sort sensor**: the VL53L1X didn't initialise or delivered no data for 1 s. The node retries every 5 s.
 
-### Teaching the poses (serial console, line stopped)
+### Tuning the path (serial console, line stopped)
 
-Connect USB, open the console (`pio device monitor`, 115200 baud), then:
+The default path works as shipped. Tune it only when the magazine or CAP moves. Connect USB, open the console (`pio device monitor`, 115200 baud), then:
 
 1. `teach on`. This is refused while `RunPermit` = 1. From now on the node refuses PLC commands and reports the arm fault bit.
-2. `limp`, support the arm, and move the nozzle onto the pose. Or `hold` and nudge it with `goto`.
-3. `save home`, then `mag_above`, `mag_pick` (cup flat on the top lid), `cap_above`, and `cap_place` (lid resting on the container mouth, not pressed).
-4. `suction on` at `mag_pick` and lift by hand to confirm the cup holds a lid; `suction off` to drop it. The node cannot check this itself.
-5. `poses` lists everything; `goto <pose>` replays each one slowly. Then `teach off`. The PLC homes the arm on the next start.
+2. `goto home`, then `goto mag`.
+   - **First time on a new build, check X.** The nozzle must swing towards the magazine. If it swings the other way, flip `x_sign` (`set x_sign 1`), then `teach off` and `teach on` to reload.
+3. Nudge the cup flat onto the top lid with `jog 0 0 -2` (or any dx dy dz), then `save mag`.
+   - Alternatively: `limp`, support the arm, place it by hand, `hold`, `save mag`.
+4. `suction on`, `jog 0 0 75` to lift, and confirm the cup holds a lid. `suction off` drops it. The node cannot check this itself.
+5. Move to where the lid should drop onto the container at CAP, then `save drop`.
+   - If the via points no longer clear the fixtures, `set x_via dx,dy;dx,dy;…` (up to 6, at `x_lift_z`).
+6. `path` lists every waypoint with its servo pulses, and flags an unreachable one. Then `teach off`. The PLC homes the arm on the next start.
 
-If this board previously ran the xArm build, NVS still has the old pins. `show` and set `bus_rx` 35, `bus_tx` 12, `bus_txen` 14, `bus_rxen` 13, `bus_echo` 0, `tof_sda` 26, `tof_scl` 22, then `reboot`. GPIO 21 left as SDA fights the pump.
+`goto dx dy dz [ms]` moves to any offset from HOME, and `pos` prints where the nozzle is now.
+
+**Boards flashed with an earlier build keep their old settings in NVS.** `show`, then set `pump_a` 19, `pump_b` 21, `valve_a` 5, `valve_b` 18, `bus_txen` −1 and `bus_rxen` −1, and `move_ms` 500, `approach_ms` 500 and `suck_ms` 600 if they were changed. Then `reboot`. The old `p_<pose>` joint poses are ignored. If the board ran the xArm build, also set `bus_rx` 35, `bus_tx` 12 and `bus_echo` 0. GPIO 21 left as SDA fights the pump.
 
 ## 5. Settings and bench testing
 
@@ -137,11 +146,13 @@ Both nodes keep their settings in NVS; `show` lists them, `set <key> <value>` ch
 | `plc_ip`, `plc_port`, `unit_id` | `192.168.10.10`, `502`, `1` | both |
 | `scan_rx`, `scan_tx`, `scan_baud`, `scan_trig`, `scan_pin`, `scan_ms` | 16, 17, 9600, `serial`, −1, 2000 | scanner |
 | `label_step`, `label_dir`, `label_ena`, `label_steps`, `label_us`, `label_sense`, `label_alarm` | 25, 26, 27, 400 steps, 500 µs, −1, −1 | scanner |
-| `bus_rx`, `bus_tx`, `bus_txen`, `bus_rxen`, `bus_echo` | 35, 12, 14, 13, 0 | station |
-| `move_ms`, `approach_ms`, `slow_ms`, `suck_ms`, `release_ms` | 1000, 700, 2500, 500, 1000 | station |
-| `pump_a`, `pump_b`, `valve_a`, `valve_b`, `nozzle_pin`, `nozzle_us` | 21, 19, 18, 5, 15, 1500 | station |
-| `tolerance`, `p_<pose>` | 40, taught (`home`, `mag_above`, `mag_pick`, `cap_above`, `cap_place`) | station |
-| `tof_sda`, `tof_scl`, `tof_mount`, `tof_min` | 26, 22, 300 mm, 30 mm | station |
+| `bus_rx`, `bus_tx`, `bus_txen`, `bus_rxen`, `bus_echo` | 35, 12, −1, −1, 0 | station |
+| `move_ms`, `approach_ms`, `slow_ms`, `suck_ms`, `release_ms` | 500, 500, 2500, 600, 1000 | station |
+| `pump_a`, `pump_b`, `valve_a`, `valve_b`, `nozzle_pin`, `nozzle_us` | 19, 21, 5, 18, 15, 1500 | station |
+| `tolerance` | 40 | station |
+| `x_sign`, `x_mag`, `x_lift_z`, `x_via`, `x_drop` | −1, `10,-35,-125`, −50, `75,50;75,80;125,80;175,80`, `200,80,-50` (mm from HOME) | station |
+| `tof_enable`, `tof_sda`, `tof_scl`, `tof_mount`, `tof_min` | 1, 17, 16, 300 mm, 30 mm | station |
+| `ir_pin`, `ir_mode` | 27, 1 (0 off, 1 log only, 2 local pick + place while the PLC is not connected) | station |
 
 **Against the virtual PLC, no hardware line needed:**
 
@@ -182,6 +193,6 @@ every 1 s:
 - [ ] Static IP, and the PLC address configurable over the serial console (stored in NVS).
 - [ ] The heartbeat keeps running when the scanner, a servo or the sensor is unplugged, so the PLC can tell "node alive, device missing" (fault bit) from "node dead" (offline).
 - [ ] Writes only the registers listed for the node.
-- [ ] The arm's poses re-taught and replayed after any mechanical change; `suction on` holds a lid and `suction off` drops it. An empty magazine is not detected.
+- [ ] The arm path re-checked (`goto mag`, `goto drop`, `path`) after any mechanical change; `suction on` holds a lid and `suction off` drops it. An empty magazine is not detected.
 - [ ] `genesis_registers.h` regenerated (`npm run tag-map`) and the firmware rebuilt after any register-map change.
 - [ ] OTA updates, if you add them, are password-protected and only reachable from the control network.
