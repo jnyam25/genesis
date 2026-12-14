@@ -56,9 +56,9 @@ The `rcp_*` texts use the barcode format (`PT1|T<totalMl>|<v1>,…,<vN>[|I<round
 
 | Colour | `rcp_*` default | Fill |
 | --- | --- | --- |
-| Yellow | `PT1|T200|70,130` | 200 ml, mostly Amber, Lane 1 |
-| Green | `PT1|T260|130,130` | 260 ml, equal mix, Lane 2 |
-| Blue | `PT1|T200|130,70` | 200 ml, mostly Sky Blue, Lane 1 |
+| Yellow | `PT1\|T200\|70,130` | 200 ml, mostly Amber, Lane 1 |
+| Green | `PT1\|T260\|130,130` | 260 ml, equal mix, Lane 2 |
+| Blue | `PT1\|T200\|130,70` | 200 ml, mostly Sky Blue, Lane 1 |
 
 The node writes status, length and all 32 text registers in one request, then `Scan.Done` = the container id. Reading moves nothing, so it does not wait for `RunPermit`. The scan text the node writes is configuration and is never generated: change a recipe with `set rcp_green PT1|T240|120,120` (it applies at the next scan).
 
@@ -159,7 +159,7 @@ Both nodes keep their settings in NVS; `show` lists them, `set <key> <value>` ch
 | `col_sda`, `col_scl`, `col_led`, `col_gain`, `col_itime` | 21, 22, −1, 16, 50 ms | scanner |
 | `col_min`, `col_maxd`, `col_n`, `scan_ms` | 200, 0.06, 3 samples, 2000 ms | scanner |
 | `ref_yellow`, `ref_green`, `ref_blue` | `0.44,0.38,0.18`, `0.27,0.45,0.28`, `0.20,0.33,0.47` (placeholders until taught) | scanner |
-| `rcp_yellow`, `rcp_green`, `rcp_blue` | `PT1|T200|70,130`, `PT1|T260|130,130`, `PT1|T200|130,70` | scanner |
+| `rcp_yellow`, `rcp_green`, `rcp_blue` | `PT1\|T200\|70,130`, `PT1\|T260\|130,130`, `PT1\|T200\|130,70` | scanner |
 | `label_step`, `label_dir`, `label_ena`, `label_steps`, `label_us`, `label_sense`, `label_alarm` | 25, 26, 27, 400 steps, 500 µs, −1, −1 | scanner |
 | `bus_rx`, `bus_tx`, `bus_txen`, `bus_rxen`, `bus_echo` | 35, 12, 14, 13, 0 | station |
 | `move_ms`, `approach_ms`, `slow_ms`, `suck_ms`, `release_ms` | 500, 500, 2500, 600, 1000 | station |
