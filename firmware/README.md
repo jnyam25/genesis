@@ -2,7 +2,7 @@
 
 | Folder | Board | Job |
 | --- | --- | --- |
-| [`scanner-node/`](scanner-node/src/main.cpp) | ESP32 #1 (DevKit) | Barcode scanner. Forwards the raw barcode text; the PLC validates it. The same firmware can step a label applicator; this conveyor leaves that unwired |
+| [`scanner-node/`](scanner-node/src/main.cpp) | ESP32 #1 (DevKit) | TCS34725 colour scanner. Maps yellow / green / blue to a configured recipe text in the barcode format; the PLC validates it unchanged. The same firmware can step a label applicator; this conveyor leaves that unwired |
 | [`station-node/`](station-node/src/main.cpp) | ESP32 #2 (the MaxArm's controller) | Suction arm (lift a lid from the magazine and place it; the press cylinder seats it) + sort height sensor |
 | [`lib/genesis_node/`](lib/genesis_node/src/genesis_node.h) | shared | Wi-Fi, Modbus TCP link to the PLC, PLC supervision, NVS settings, serial console, watchdog |
 

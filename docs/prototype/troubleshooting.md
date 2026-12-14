@@ -36,7 +36,7 @@ PC install failures (`npm` missing, `EADDRINUSE`, native binaries) are in [§1](
 | FUXA SCADA | Trends, alarms, the line overview | http://127.0.0.1:1881/home |
 | Raspberry Pi | Bridge + HMI as services | `systemctl status genesis-twin genesis-hmi` |
 | Micro850 | Every line decision | Ping it, then read holding register 0 (`Sys.ProtocolVersion` = 4) |
-| ESP32 scanner node | Label applicator and barcode text | USB console, 115200 baud, `status` |
+| ESP32 scanner node | Label applicator and colour scan | USB console, 115200 baud, `status` |
 | ESP32 station node | Capping arm and bottle height | USB console, 115200 baud, `status` |
 
 The ESP32 nodes and the PLC are not started by `npm run line`. Power them, then start the PC software. Ctrl+C stops the PC software and leaves the PLC running.
@@ -186,14 +186,16 @@ The Pi runs `genesis-twin` (`GENESIS_MODE=plc`) and `genesis-hmi` (`next start`)
 
 Firmware: `firmware/scanner-node`. Console: `pio device monitor` at 115200 baud. Boot should print `Genesis scanner node, register map v4`.
 
-Shared console commands: `help`, `show`, `set <key> <value>`, `reboot`. This node also has `status`, `scan`, and `stroke`.
+Shared console commands: `help`, `show`, `set <key> <value>`, `reboot`. This node also has `status`, `scan`, `color`, `teach`, and `stroke`.
 
 | Symptom | Fix |
 | --- | --- |
 | `pio run` fails with `CERTIFICATE_VERIFY_FAILED` | A proxy is re-signing HTTPS. Point `REQUESTS_CA_BUNDLE` at a PEM bundle that includes the machine's root certificates, then build again |
 | Console shows a register map version other than 4 | Run `npm run tag-map` at the repo root and flash the node again |
 | `status` shows no Wi-Fi or no PLC | `set wifi_ssid`, `set wifi_pass`, `set plc_ip`, and `set plc_port` (`502` for the Micro850, `5020` for the virtual PLC), then `reboot` |
-| `scan` prints text, the PLC still has no barcode | The node only reads when `Scan.Request` is non-zero (a can is held at the scan gate). Watch `status` for the request id. The PLC publishes `Scan.ParseResult` |
+| `scan` prints text, the PLC still has no recipe | The node only reads when `Scan.Request` is non-zero (a can is held at the scan gate). Watch `status` for the request id. The PLC publishes `Scan.ParseResult` |
+| `scan` says `unknown`, or cans are ejected with ParseResult 7 | `color` shows the readings and the nearest distance. Re-teach after moving the sensor or changing the lighting; shroud the sensor; raise `col_maxd` slightly only if the taught colours stay well apart |
+| `color` shows `empty` with a marker in place, or `saturated` | Too dark: move the sensor closer or raise `col_gain` / `col_itime` (or lower `col_min`). Saturated: lower `col_gain` or `col_itime` |
 | `stroke` does nothing or the DM556Y faults | The line must be stopped. Check the driver alarm, the motor supply (it drops when the safety relay is open), and the DIP current against the motor rating |
 | PLC latches fault 7 | `Field.ScannerNodeHeartbeat` (register 411) stopped for 3 s. Power, Wi-Fi, PLC IP, or the PLC's 16 Modbus connections are full |
 
@@ -239,7 +241,7 @@ A station fault latches in `Sys.FaultCode` (the first one; the HMI event log lis
 | `Sys.FaultCode` | Meaning | Fix |
 | --- | --- | --- |
 | 1 `LABELER` | Scanner node set `Station.ScannerNodeFaults` bit 0 | Peel-mechanism jam, DM556Y alarm, or the motor supply is off because the safety relay is open. With the line stopped, `stroke` runs one applicator move. The default simulated line has no label station; this fault still applies when the applicator is fitted |
-| 2 `SCANNER` | Scanner node set bit 1: the barcode module is not answering | UART TX/RX crossed, scanner power, baud (`scan_baud`, default 9600), trigger mode (`scan_trig`). `scan` on the console reads once without the PLC |
+| 2 `SCANNER` | Scanner node set bit 1: the TCS34725 is not answering on I²C | SDA/SCL swapped or loose (`col_sda` 21, `col_scl` 22), sensor power. `status` shows `colour sensor NOT FOUND`; `scan` reads once without the PLC |
 | 3 `ARM_SERVO` | Station node set `Station.StationNodeFaults` bit 0, or the arm reported `SERVO_ERROR` | `status`: a servo stopped answering, the servo supply is off, the path is invalid, or teach mode is still on (`teach off`) |
 | 4 `ARM_NO_LID` | `PICK_LID` reported nothing three times | The MaxArm firmware does not return `NO_LID` (no vacuum sensor). If this fault appears, a different node image is answering. On this arm an empty magazine still reports OK — refill it with the line stopped, and re-save `x_mag` (`goto mag`, `jog`, `save mag`) if the cup misses |
 | 5 `ARM_LID_LOST` | A lid was reported lost between pick and place. That can is rejected | The MaxArm firmware does not return `LID_LOST`. A lid that falls off the cup is not detected; check `suck_ms` and that `x_mag` puts the cup flat on the lid |

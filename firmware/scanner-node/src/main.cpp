@@ -1,22 +1,27 @@
-// ESP32 #1 scanner node: label applicator + barcode scanner.
+// ESP32 #1 scanner node: label applicator + TCS34725 colour scanner.
 //
 // Executes two PLC requests and never interprets anything:
 //   LABEL  Station.LabelRequest = id (≠ LabelDone) and RunPermit → one applicator
 //          stroke → Station.LabelDone = id.
-//   SCAN   Scan.Request = id (≠ Scan.Done) → trigger one read → write Scan.Status,
-//          Scan.Length and the raw text, then Scan.Done = id last. The PLC
-//          validates the barcode itself.
-// Fault bits (Station.ScannerNodeFaults): bit0 labeler, bit1 scanner not
-// answering. A fault bit reports a failed attempt; it clears after the line has
-// been stopped for 2 s so the operator can RESET, and a persisting problem sets
-// it again on the next attempt.
+//   SCAN   Scan.Request = id (≠ Scan.Done) → read the colour marker on the can
+//          (yellow, green or blue) → write the recipe text configured for that
+//          colour (rcp_<colour>) as the scan text, then Scan.Done = id last. An
+//          unknown colour or an empty position is NO_READ. The recipe text is in
+//          the barcode format, so the PLC validates it exactly as before.
+// Fault bits (Station.ScannerNodeFaults): bit0 labeler, bit1 colour sensor not
+// answering on I2C. A fault bit reports a failed attempt; it clears after the
+// line has been stopped for 2 s so the operator can RESET, and a persisting
+// problem sets it again on the next attempt.
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <Wire.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include "genesis_node.h"
+#include "tcs34725.h"
 
 using node::Config;
 
@@ -27,12 +32,21 @@ static node::Console console;
 static std::vector<node::Setting> settings() {
   auto s = node::networkSettings("192.168.10.31");
   s.insert(s.end(), {
-      {"scan_rx", "16", "ESP32 pin <- scanner TX (UART2)"},
-      {"scan_tx", "17", "ESP32 pin -> scanner RX (UART2)"},
-      {"scan_baud", "9600", "scanner baud rate"},
-      {"scan_trig", "serial", "serial (GM65 command trigger) | pin | continuous"},
-      {"scan_pin", "-1", "trigger output for scan_trig=pin (pulled low 30 ms)"},
+      {"col_sda", "21", "TCS34725 SDA"},
+      {"col_scl", "22", "TCS34725 SCL"},
+      {"col_led", "-1", "TCS34725 LED pin, HIGH while reading (-1 = LED tied on)"},
+      {"col_gain", "16", "sensor gain: 1, 4, 16 or 60"},
+      {"col_itime", "50", "integration time per sample (ms, 2.4..614)"},
+      {"col_min", "200", "minimum clear count: below it nothing is in front of the sensor"},
+      {"col_maxd", "0.06", "maximum distance to a taught colour (chromaticity)"},
+      {"col_n", "3", "consecutive samples that must agree"},
       {"scan_ms", "2000", "read timeout (ms) before reporting NO_READ"},
+      {"ref_yellow", "0.44,0.38,0.18", "taught r,g,b chromaticity (`teach yellow`)"},
+      {"ref_green", "0.27,0.45,0.28", "taught r,g,b chromaticity (`teach green`)"},
+      {"ref_blue", "0.20,0.33,0.47", "taught r,g,b chromaticity (`teach blue`)"},
+      {"rcp_yellow", "PT1|T200|70,130", "scan text sent for yellow (empty = NO_READ)"},
+      {"rcp_green", "PT1|T260|130,130", "scan text sent for green (empty = NO_READ)"},
+      {"rcp_blue", "PT1|T200|130,70", "scan text sent for blue (empty = NO_READ)"},
       {"label_step", "25", "DM556Y PU- (step), through the interface transistor"},
       {"label_dir", "26", "DM556Y DR- (direction), through the interface transistor"},
       {"label_ena", "27", "DM556Y MF- (motor free). HIGH frees the motor. -1 = tied enabled"},
@@ -44,21 +58,18 @@ static std::vector<node::Setting> settings() {
   return s;
 }
 
-// GM65-class modules in command-trigger mode: start one read, stop reading, and
-// the 7-byte acknowledgement the module sends before the barcode.
-static const uint8_t GM65_TRIGGER[] = {0x7E, 0x00, 0x08, 0x01, 0x00, 0x02, 0x01, 0xAB, 0xCD};
-static const uint8_t GM65_STOP[] = {0x7E, 0x00, 0x08, 0x01, 0x00, 0x02, 0x00, 0xAB, 0xCD};
-static const uint8_t GM65_ACK[] = {0x02, 0x00, 0x00, 0x01, 0x00, 0x33, 0x31};
-static const uint32_t SCANNER_ACK_TIMEOUT_MS = 500;
 static const uint32_t POLL_MS = 100;
 static const uint32_t FAULT_CLEAR_STOPPED_MS = 2000;
+static const uint32_t LED_SETTLE_MS = 5;
 
-enum class Trigger { SERIAL_CMD, PIN, CONTINUOUS };
-
-static HardwareSerial& scanner = Serial2;
-static Trigger trigger = Trigger::SERIAL_CMD;
-static int triggerPin = -1;
+static Tcs34725 sensor;
+static int ledPin = -1;
+static uint8_t sensorGain = 16;
+static float sensorItimeMs = 50;
 static uint32_t readTimeoutMs = 2000;
+static uint32_t minClear = 200;
+static float maxDistance = 0.06f;
+static uint32_t samplesNeeded = 3;
 
 static int stepPin = 25, dirPin = 26, enaPin = 27, labelSensePin = -1, alarmPin = -1;
 static uint32_t strokeSteps = 400, stepIntervalUs = 500;
@@ -70,75 +81,162 @@ static uint32_t faultsWrittenAt = 0;
 static uint32_t stoppedSince = 0;
 
 // ---------------------------------------------------------------------------
-// Scan: one read per request; the result is written until the PLC has it.
+// Colour classification: nearest taught colour in r,g,b chromaticity
+// (each channel divided by r+g+b), so the result does not depend on how bright
+// the marker is or how far it is from the sensor.
+// ---------------------------------------------------------------------------
+
+struct ColorRef {
+  const char* name;
+  const char* refKey;
+  const char* recipeKey;
+  float r, g, b;
+  String recipe;
+};
+static ColorRef colors[] = {
+    {"yellow", "ref_yellow", "rcp_yellow", 0, 0, 0, ""},
+    {"green", "ref_green", "rcp_green", 0, 0, 0, ""},
+    {"blue", "ref_blue", "rcp_blue", 0, 0, 0, ""},
+};
+static constexpr int COLOR_COUNT = sizeof(colors) / sizeof(colors[0]);
+static constexpr int NO_COLOR = -1;   // something there, but not a taught colour
+static constexpr int EMPTY = -2;      // too dark: nothing in front of the sensor
+static constexpr int SATURATED = -3;  // too bright: lower col_gain or col_itime
+
+static bool parseRef(const String& text, float& r, float& g, float& b) {
+  return sscanf(text.c_str(), "%f,%f,%f", &r, &g, &b) == 3;
+}
+
+static void loadColors() {
+  for (auto& c : colors) {
+    if (!parseRef(config.get(c.refKey), c.r, c.g, c.b)) c.r = c.g = c.b = 0;
+    c.recipe = config.get(c.recipeKey);
+    c.recipe.trim();
+  }
+}
+
+struct Classified {
+  int color = EMPTY;
+  float distance = 0;
+  float r = 0, g = 0, b = 0;  // chromaticity of the sample
+};
+
+static Classified classify(const ColorSample& s) {
+  Classified out;
+  if (s.c >= sensor.saturation()) {
+    out.color = SATURATED;
+    return out;
+  }
+  const float sum = float(s.r) + float(s.g) + float(s.b);
+  if (s.c < minClear || sum <= 0) return out;
+  out.r = s.r / sum;
+  out.g = s.g / sum;
+  out.b = s.b / sum;
+  out.color = NO_COLOR;
+  out.distance = INFINITY;
+  for (int i = 0; i < COLOR_COUNT; i++) {
+    const float dr = out.r - colors[i].r, dg = out.g - colors[i].g, db = out.b - colors[i].b;
+    const float d = sqrtf(dr * dr + dg * dg + db * db);
+    if (d < out.distance) {
+      out.distance = d;
+      if (d <= maxDistance) out.color = i;
+    }
+  }
+  return out;
+}
+
+static const char* colorName(int color) {
+  if (color >= 0) return colors[color].name;
+  return color == EMPTY ? "empty" : color == SATURATED ? "saturated" : "unknown";
+}
+
+static void led(bool on) {
+  if (ledPin >= 0) digitalWrite(ledPin, on ? HIGH : LOW);
+}
+
+static bool sensorBegin() {
+  return sensor.begin(Wire, sensorGain, sensorItimeMs);
+}
+
+// ---------------------------------------------------------------------------
+// Scan: one colour read per request; the result is written until the PLC has it.
 // ---------------------------------------------------------------------------
 
 struct ScanJob {
   enum State { IDLE, READING, REPORT } state = IDLE;
   uint16_t id = 0;
   uint32_t startedAt = 0;
-  size_t ackMatched = 0;
-  bool ackSeen = false;
+  uint32_t nextSampleAt = 0;
+  int candidate = EMPTY;
+  uint32_t agreeing = 0;
+  Classified last;
   String text;
   uint16_t status = reg::SCAN_STATUS_OK;
 };
 static ScanJob scan;
 
 static void startScan(uint16_t id) {
-  while (scanner.available()) scanner.read();
+  loadColors();  // so `set ref_*` / `set rcp_*` apply without a reboot
   scan = ScanJob();
   scan.state = ScanJob::READING;
   scan.id = id;
   scan.startedAt = millis();
-  switch (trigger) {
-    case Trigger::SERIAL_CMD:
-      scanner.write(GM65_TRIGGER, sizeof(GM65_TRIGGER));
-      break;
-    case Trigger::PIN:
-      if (triggerPin >= 0) {
-        digitalWrite(triggerPin, LOW);
-        delay(30);
-        digitalWrite(triggerPin, HIGH);
-      }
-      break;
-    case Trigger::CONTINUOUS:
-      break;
-  }
+  led(true);
+  // The sample in progress when the LED came on is mixed; skip one full integration.
+  scan.nextSampleAt = scan.startedAt + LED_SETTLE_MS + 2 * sensor.integrationMs();
 }
 
 static void finishRead(uint16_t status) {
-  if (trigger == Trigger::SERIAL_CMD && status != reg::SCAN_STATUS_OK) scanner.write(GM65_STOP, sizeof(GM65_STOP));
+  led(false);
   scan.status = status;
   scan.state = ScanJob::REPORT;
 }
 
 static void stepScanRead() {
   if (scan.state != ScanJob::READING) return;
-  while (scanner.available()) {
-    const uint8_t b = scanner.read();
-    if (trigger == Trigger::SERIAL_CMD && !scan.ackSeen) {
-      if (b == GM65_ACK[scan.ackMatched]) {
-        if (++scan.ackMatched == sizeof(GM65_ACK)) scan.ackSeen = true;
-        continue;
-      }
-      scan.ackSeen = true;  // some modules skip the ack; treat the byte as data
-    }
-    if (b == '\r' || b == '\n') {
-      if (scan.text.length()) {
-        finishRead(scan.text.length() > reg::SCAN_TEXT_MAX_CHARS ? reg::SCAN_STATUS_TOO_LONG : reg::SCAN_STATUS_OK);
-        return;
-      }
-    } else if (b >= 0x20 && b < 0x7F) {
-      if (scan.text.length() <= reg::SCAN_TEXT_MAX_CHARS) scan.text += char(b);
-    }
+  const uint32_t now = millis();
+  if (now - scan.startedAt > readTimeoutMs) {
+    finishRead(reg::SCAN_STATUS_NO_READ);
+    return;
   }
-  const uint32_t age = millis() - scan.startedAt;
-  if (trigger == Trigger::SERIAL_CMD && !scan.ackSeen && age > SCANNER_ACK_TIMEOUT_MS) {
+  if (static_cast<int32_t>(now - scan.nextSampleAt) < 0) return;
+
+  if (!sensor.present() && !sensorBegin()) {
     faults |= 1 << reg::SCANNER_FAULT_BIT_SCANNER;
     finishRead(reg::SCAN_STATUS_NO_READ);
-  } else if (age > readTimeoutMs) {
-    finishRead(reg::SCAN_STATUS_NO_READ);
+    return;
   }
+  ColorSample sample;
+  if (!sensor.read(sample)) {
+    if (!sensor.present()) {  // I2C error mid-read
+      faults |= 1 << reg::SCANNER_FAULT_BIT_SCANNER;
+      finishRead(reg::SCAN_STATUS_NO_READ);
+      return;
+    }
+    scan.nextSampleAt = now + 2;  // integration not finished yet
+    return;
+  }
+  scan.nextSampleAt = now + sensor.integrationMs() + 1;
+  scan.last = classify(sample);
+
+  if (scan.last.color < 0) {
+    scan.candidate = scan.last.color;
+    scan.agreeing = 0;
+    return;
+  }
+  if (scan.last.color != scan.candidate) {
+    scan.candidate = scan.last.color;
+    scan.agreeing = 0;
+  }
+  if (++scan.agreeing < samplesNeeded) return;
+
+  const String& recipe = colors[scan.candidate].recipe;
+  if (recipe.length() == 0) {
+    finishRead(reg::SCAN_STATUS_NO_READ);
+    return;
+  }
+  scan.text = recipe.substring(0, reg::SCAN_TEXT_MAX_CHARS);
+  finishRead(recipe.length() > reg::SCAN_TEXT_MAX_CHARS ? reg::SCAN_STATUS_TOO_LONG : reg::SCAN_STATUS_OK);
 }
 
 /** Status, Length and Text in one write, then Done = id last. */
@@ -286,18 +384,81 @@ static bool command(const String& cmd, const String& args, Stream& out) {
     out.printf("wifi %s  plc %s:%s %s  plc heartbeat %s  modbus errors %u\n", WiFi.isConnected() ? WiFi.localIP().toString().c_str() : "down",
                plc.plcIp().toString().c_str(), config.get("plc_port").c_str(), plc.connected() ? "connected" : "disconnected",
                plc.plcAlive() ? "alive" : "stale", unsigned(plc.errors()));
+    out.printf("colour sensor %s (id 0x%02x, gain %u, %u ms)\n", sensor.present() ? "ok" : "NOT FOUND", sensor.id(), sensorGain,
+               unsigned(sensor.integrationMs()));
     out.printf("scan state %d id %u  label state %d id %u  faults 0x%02x\n", int(scan.state), scan.id, int(label.state), label.id, faults);
     return true;
   }
-  if (cmd == "scan") {  // bench test: trigger one read and print it, no PLC involved
+  if (cmd == "scan") {  // bench test: one colour read and the text it would send, no PLC involved
     startScan(0);
     while (scan.state == ScanJob::READING) {
       stepScanRead();
-      delay(5);
+      delay(2);
       node::watchdogFeed();
     }
-    out.printf("status %u \"%s\"\n", scan.status, scan.text.c_str());
+    out.printf("status %u  colour %s (distance %.3f)  \"%s\"\n", scan.status, colorName(scan.candidate), scan.last.distance,
+               scan.text.c_str());
     scan = ScanJob();
+    return true;
+  }
+  if (cmd == "color" || cmd == "colour" || cmd == "teach") {
+    int target = NO_COLOR;
+    if (cmd == "teach") {
+      for (int i = 0; i < COLOR_COUNT; i++)
+        if (args == colors[i].name) target = i;
+      if (target < 0) {
+        out.println("usage: teach yellow|green|blue  (hold that colour in front of the sensor)");
+        return true;
+      }
+    }
+    const int count = cmd == "teach" ? 8 : constrain(args.length() ? args.toInt() : 5, 1, 20);
+    if (!sensor.present() && !sensorBegin()) {
+      out.println("colour sensor not found: check SDA/SCL (col_sda, col_scl) and 3.3 V");
+      return true;
+    }
+    led(true);
+    delay(LED_SETTLE_MS + 2 * sensor.integrationMs());
+    double sr = 0, sg = 0, sb = 0;
+    int good = 0;
+    for (int n = 0; n < count; n++) {
+      delay(sensor.integrationMs() + 1);
+      node::watchdogFeed();
+      ColorSample s;
+      if (!sensor.read(s)) {
+        out.println("read failed");
+        continue;
+      }
+      const Classified k = classify(s);
+      out.printf("C %5u  R %5u  G %5u  B %5u   r %.3f g %.3f b %.3f   %s", s.c, s.r, s.g, s.b, k.r, k.g, k.b, colorName(k.color));
+      if (k.color >= NO_COLOR) out.printf(" (nearest %.3f)", k.distance);
+      out.println();
+      if (k.color == EMPTY || k.color == SATURATED) continue;
+      sr += k.r;
+      sg += k.g;
+      sb += k.b;
+      good++;
+    }
+    led(false);
+    if (target >= 0) {
+      if (good < count / 2) {
+        out.println("not taught: too few usable samples (empty, saturated or read errors)");
+        return true;
+      }
+      ColorRef& c = colors[target];
+      c.r = sr / good;
+      c.g = sg / good;
+      c.b = sb / good;
+      char text[32];
+      snprintf(text, sizeof(text), "%.3f,%.3f,%.3f", c.r, c.g, c.b);
+      config.set(c.refKey, text);
+      out.printf("%s = %s\n", c.refKey, text);
+      for (int i = 0; i < COLOR_COUNT; i++) {
+        if (i == target) continue;
+        const float dr = c.r - colors[i].r, dg = c.g - colors[i].g, db = c.b - colors[i].b;
+        const float d = sqrtf(dr * dr + dg * dg + db * db);
+        if (d < 2 * maxDistance) out.printf("warning: only %.3f from %s; col_maxd is %.3f\n", d, colors[i].name, maxDistance);
+      }
+    }
     return true;
   }
   if (cmd == "stroke") {  // bench test: one applicator stroke (only with the line stopped)
@@ -326,15 +487,22 @@ void setup() {
   Serial.begin(115200);
   config.begin("scanner", settings());
 
-  const String mode = config.get("scan_trig");
-  trigger = mode == "pin" ? Trigger::PIN : mode == "continuous" ? Trigger::CONTINUOUS : Trigger::SERIAL_CMD;
-  triggerPin = config.getInt("scan_pin");
-  readTimeoutMs = config.getInt("scan_ms");
-  if (triggerPin >= 0) {
-    pinMode(triggerPin, OUTPUT);
-    digitalWrite(triggerPin, HIGH);
+  ledPin = config.getInt("col_led");
+  sensorGain = static_cast<uint8_t>(config.getInt("col_gain"));
+  sensorItimeMs = config.getFloat("col_itime");
+  readTimeoutMs = static_cast<uint32_t>(std::max(100L, config.getInt("scan_ms")));
+  minClear = static_cast<uint32_t>(std::max(0L, config.getInt("col_min")));
+  maxDistance = config.getFloat("col_maxd");
+  samplesNeeded = static_cast<uint32_t>(std::max(1L, config.getInt("col_n")));
+  loadColors();
+  if (ledPin >= 0) {
+    pinMode(ledPin, OUTPUT);
+    led(false);
   }
-  scanner.begin(config.getInt("scan_baud"), SERIAL_8N1, config.getInt("scan_rx"), config.getInt("scan_tx"));
+  Wire.begin(config.getInt("col_sda"), config.getInt("col_scl"));
+  Wire.setClock(100000);
+  Wire.setTimeOut(20);
+  if (!sensorBegin()) Serial.println("TCS34725 colour sensor not found; scans report NO_READ and fault bit1");
 
   stepPin = config.getInt("label_step");
   dirPin = config.getInt("label_dir");
@@ -355,7 +523,7 @@ void setup() {
   if (alarmPin >= 0) pinMode(alarmPin, INPUT_PULLUP);
 
   plc.begin(config, "genesis-scanner");
-  console.begin(&config, "  status               link, jobs and fault bits\n  scan                 trigger one read (bench test)\n  stroke               one applicator stroke (line stopped only)\n", command);
+  console.begin(&config, "  status               link, sensor, jobs and fault bits\n  scan                 one colour read and the text it sends (bench test)\n  color [n]            print n raw samples and their colour (default 5)\n  teach <colour>       store the colour in front of the sensor as yellow|green|blue\n  stroke               one applicator stroke (line stopped only)\n", command);
   node::watchdogBegin(5);
   Serial.printf("Genesis scanner node, register map v%u. `help` for commands.\n", reg::PROTOCOL_VERSION);
 }
